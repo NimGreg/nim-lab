@@ -47,6 +47,10 @@ def disponible() -> bool:
     return sys.platform == "win32"
 
 
+#: Code stable de la raison, pour que l'interface la traduise.
+CODE_INDISPONIBLE = "stockage.hors.windows"
+
+
 def raison_indisponible() -> str:
     """Pourquoi la mémorisation est refusée, en une phrase pour l'interface."""
     if disponible():

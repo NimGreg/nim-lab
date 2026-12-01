@@ -17,6 +17,8 @@ Trois choses :
 3. **Comparer** — le même prompt envoyé à plusieurs modèles à la fois, une
    colonne par modèle, réponses en streaming côte à côte, export en markdown.
 
+L'interface est en français ou en anglais, au choix dans l'en-tête.
+
 Le chat et la comparaison acceptent une **page de référence** : vous collez une
 adresse, le serveur la lit et la donne à lire au modèle (voir plus bas).
 
@@ -33,6 +35,24 @@ navigateur. `Ctrl+C` arrête tout.
 
 Options : `--port 9000`, `--no-browser`, `--quiet`, `--concurrency 3`, `--rpm 30`,
 `--host` et `--token` (voir « Le faire tourner ailleurs »).
+
+## Langue de l'interface
+
+Français ou anglais, au choix dans l'en-tête. Le choix est retenu dans ce
+navigateur ; sans choix, celle du navigateur décide, et l'anglais sert de défaut
+hors francophonie.
+
+La traduction vit entièrement côté navigateur, dans `web/i18n.js`. Le serveur
+n'envoie que des **codes stables** — `verdict`, `message_code`, `reason_code`,
+`family`, `error.code` — et c'est le navigateur qui les traduit. Deux
+conséquences qui valent le détour : un run enregistré se relit dans la langue
+courante même s'il a été lancé dans l'autre, et un message venu de NIM — donc en
+anglais — n'est jamais traduit à tort, puisqu'il arrive sans code.
+
+`tests/test_i18n.py` échoue dès qu'une clé est employée sans exister, qu'une
+langue prend de l'avance sur l'autre, ou qu'un code posé en Python n'a pas de
+traduction. Ajouter une langue tient en deux gestes : un dictionnaire de plus
+dans `i18n.js`, son code dans la liste `LANGUES`.
 
 ## Clé API
 
@@ -365,6 +385,14 @@ NVIDIA Corporation.
   seulement : en `https`, le certificat ne suivrait pas. Préférez `https`.
 - **La mémorisation de la clé ne protège pas d'un poste compromis** : DPAPI
   déchiffre pour tout programme lancé sous votre compte Windows.
+- **Le prompt de test reste en français** quelle que soit la langue de
+  l'interface. C'est un paramètre de la mesure, pas du décor : le faire varier
+  selon une préférence d'affichage rendrait deux résultats incomparables pour
+  une raison étrangère au modèle. Il se change dans `PROBE_PROMPT`
+  (`nimlab/probe.py`), et le verdict ne dépend pas du mot renvoyé.
+- **Les messages de notification ne sont pas retraduits** : celui qui est
+  affiché au moment où vous changez de langue reste dans l'ancienne jusqu'au
+  suivant.
 - **Un seul run à la fois** ; un second lancement renvoie une erreur 409.
 - Le test ne lit que les premiers caractères de la réponse (environ 120) : assez
   pour juger, pas pour évaluer la qualité d'un modèle.
@@ -400,9 +428,11 @@ nimlab/webfetch.py    lecture d'une page web : garde-fous, HTML en texte
 nimlab/server.py      routes HTTP, garde-fous, streaming
 mcp_server.py         pont MCP pour les harnais d'agents
 web/                  page unique : HTML, CSS, JS, rendu markdown maison
+web/i18n.js           dictionnaire français / anglais de l'interface
 tests/fake_nim.py     faux serveur NIM (tous les modes d'échec)
 tests/test_mcp.py     protocole MCP et outils, contre le faux NIM
 tests/test_webfetch.py  garde-fous d'URL, extraction, encadrement du document
+tests/test_i18n.py    parité des langues, clés employées, codes traduits
 ```
 
 ## Licence

@@ -64,6 +64,9 @@ class Classification:
     retry_after: float | None = None
     eol_date: str | None = None
     detail: dict[str, object] = field(default_factory=dict)
+    #: Code stable quand le message vient d'ici plutot que de NIM : l'interface
+    #: le traduit, tandis qu'un texte amont est laisse tel quel.
+    message_code: str = ""
 
     @property
     def label(self) -> str:
@@ -74,6 +77,7 @@ class Classification:
             "verdict": self.verdict,
             "label": self.label,
             "message": self.message,
+            "message_code": self.message_code,
             "status": self.status,
             "retry_after": self.retry_after,
             "eol_date": self.eol_date,
@@ -173,40 +177,74 @@ def classify_http(
     message = extract_message(body)
 
     if 200 <= status < 300:
-        return Classification(OK, message or "réponse acceptée", status=status)
+        if message:
+            return Classification(OK, message, status=status)
+        return Classification(OK, "réponse acceptée", status=status, message_code="accepted")
 
     if status == 410:
         eol = extract_eol_date(message) or extract_eol_date(body)
-        text = message or "modèle retiré du catalogue (end of life)"
-        return Classification(EOL, text, status=status, eol_date=eol)
+        if message:
+            return Classification(EOL, message, status=status, eol_date=eol)
+        return Classification(
+            EOL,
+            "modèle retiré du catalogue (end of life)",
+            status=status,
+            eol_date=eol,
+            message_code="eol",
+        )
 
     if status == 404:
+        if message:
+            return Classification(NOT_FOUND, message, status=status)
         return Classification(
-            NOT_FOUND, message or "modèle introuvable sur ce point d'accès", status=status
+            NOT_FOUND,
+            "modèle introuvable sur ce point d'accès",
+            status=status,
+            message_code="not_found",
         )
 
     if status in (401, 403):
+        if message:
+            return Classification(AUTH, message, status=status)
         return Classification(
-            AUTH, message or "clé API refusée ou sans accès à ce modèle", status=status
+            AUTH,
+            "clé API refusée ou sans accès à ce modèle",
+            status=status,
+            message_code="auth",
         )
 
     if status == 429:
         retry = parse_retry_after(head.get("retry-after"))
         suffix = f" — réessayer dans {retry:.0f} s" if retry is not None else ""
+        if message:
+            return Classification(
+                RATE_LIMITED, message + suffix, status=status, retry_after=retry
+            )
         return Classification(
             RATE_LIMITED,
-            (message or "plafond de requêtes atteint") + suffix,
+            "plafond de requêtes atteint" + suffix,
             status=status,
             retry_after=retry,
+            message_code="rate_limited.retry" if retry is not None else "rate_limited",
         )
 
     if 500 <= status < 600:
+        if message:
+            return Classification(SERVER_ERROR, message, status=status)
         return Classification(
-            SERVER_ERROR, message or f"erreur serveur amont ({status})", status=status
+            SERVER_ERROR,
+            f"erreur serveur amont ({status})",
+            status=status,
+            message_code="server_error",
         )
 
+    if message:
+        return Classification(BAD_REQUEST, message, status=status)
     return Classification(
-        BAD_REQUEST, message or f"requête refusée ({status})", status=status
+        BAD_REQUEST,
+        f"requête refusée ({status})",
+        status=status,
+        message_code="bad_request",
     )
 
 
@@ -214,60 +252,99 @@ def classify_http(
 # Catégorisation des modèles
 # --------------------------------------------------------------------------- #
 
-#: Heuristique modifiable : (motif dans l'identifiant, famille, raison affichée).
+#: Heuristique modifiable : (motif dans l'identifiant, famille, code de raison).
+#: Le code est stable : l'interface le traduit, le français vit dans
+#: :data:`REASON_LABELS` pour la ligne de commande et le pont MCP.
 NON_CHAT_PATTERNS: tuple[tuple[str, str, str], ...] = (
-    ("embedqa", "embeddings", "modèle d'embeddings"),
-    ("embed", "embeddings", "modèle d'embeddings"),
-    ("embedding", "embeddings", "modèle d'embeddings"),
-    ("rerank", "rerank", "modèle de reclassement"),
-    ("retriever", "rerank", "modèle de recherche"),
-    ("nemoguard", "garde-fou", "modèle de garde-fou / sécurité"),
-    ("guard", "garde-fou", "modèle de garde-fou / sécurité"),
-    ("shield", "garde-fou", "modèle de garde-fou / sécurité"),
-    ("safety", "garde-fou", "modèle de garde-fou / sécurité"),
-    ("topic-control", "garde-fou", "contrôle de sujet"),
-    ("jailbreak", "garde-fou", "détection de contournement"),
-    ("clip", "vision", "encodeur image/texte"),
-    ("dinov", "vision", "encodeur visuel"),
-    ("ocr", "document", "reconnaissance de texte"),
-    ("paddle", "document", "analyse de document"),
-    ("parse", "document", "analyse de document"),
-    ("table-structure", "document", "analyse de tableau"),
-    ("graphic-elements", "document", "analyse de document"),
-    ("page-element", "document", "analyse de document"),
-    ("deplot", "document", "analyse de graphique"),
-    ("translat", "traduction", "modèle de traduction"),
-    ("seamless", "traduction", "traduction parole/texte"),
-    ("megatron-1b-nmt", "traduction", "modèle de traduction"),
-    ("riva", "audio", "modèle audio"),
-    ("whisper", "audio", "transcription audio"),
-    ("parakeet", "audio", "transcription audio"),
-    ("canary", "audio", "transcription audio"),
-    ("fastpitch", "audio", "synthèse vocale"),
-    ("audio2face", "audio", "animation faciale"),
-    ("stable-diffusion", "image", "génération d'images"),
-    ("sdxl", "image", "génération d'images"),
-    ("flux", "image", "génération d'images"),
-    ("sana", "image", "génération d'images"),
-    ("consistory", "image", "génération d'images"),
-    ("edify", "image", "génération d'images/3D"),
-    ("cosmos", "vidéo", "modèle vidéo/monde"),
-    ("depth", "vision", "estimation de profondeur"),
+    ("embedqa", "embeddings", "embeddings"),
+    ("embed", "embeddings", "embeddings"),
+    ("embedding", "embeddings", "embeddings"),
+    ("rerank", "rerank", "rerank"),
+    ("retriever", "rerank", "retriever"),
+    ("nemoguard", "garde-fou", "garde-fou"),
+    ("guard", "garde-fou", "garde-fou"),
+    ("shield", "garde-fou", "garde-fou"),
+    ("safety", "garde-fou", "garde-fou"),
+    ("topic-control", "garde-fou", "topic"),
+    ("jailbreak", "garde-fou", "jailbreak"),
+    ("clip", "vision", "clip"),
+    ("dinov", "vision", "encodeur-visuel"),
+    ("ocr", "document", "ocr"),
+    ("paddle", "document", "document"),
+    ("parse", "document", "document"),
+    ("table-structure", "document", "tableau"),
+    ("graphic-elements", "document", "document"),
+    ("page-element", "document", "document"),
+    ("deplot", "document", "graphique"),
+    ("translat", "traduction", "traduction"),
+    ("seamless", "traduction", "traduction-parole"),
+    ("megatron-1b-nmt", "traduction", "traduction"),
+    ("riva", "audio", "audio"),
+    ("whisper", "audio", "transcription"),
+    ("parakeet", "audio", "transcription"),
+    ("canary", "audio", "transcription"),
+    ("fastpitch", "audio", "tts"),
+    ("audio2face", "audio", "animation"),
+    ("stable-diffusion", "image", "image"),
+    ("sdxl", "image", "image"),
+    ("flux", "image", "image"),
+    ("sana", "image", "image"),
+    ("consistory", "image", "image"),
+    ("edify", "image", "image3d"),
+    ("cosmos", "vidéo", "video"),
+    ("depth", "vision", "profondeur"),
     ("segment", "vision", "segmentation"),
-    ("grounding", "vision", "détection d'objets"),
-    ("molmim", "science", "modèle moléculaire"),
-    ("genmol", "science", "modèle moléculaire"),
-    ("diffdock", "science", "amarrage moléculaire"),
-    ("esmfold", "science", "repliement de protéines"),
-    ("alphafold", "science", "repliement de protéines"),
-    ("proteinmpnn", "science", "conception de protéines"),
-    ("rfdiffusion", "science", "conception de protéines"),
-    ("evo2", "science", "modèle génomique"),
-    ("geneformer", "science", "modèle génomique"),
-    ("earth2", "science", "modèle météo"),
-    ("fourcastnet", "science", "modèle météo"),
-    ("protein", "science", "modèle de protéines"),
+    ("grounding", "vision", "detection"),
+    ("molmim", "science", "molecule"),
+    ("genmol", "science", "molecule"),
+    ("diffdock", "science", "docking"),
+    ("esmfold", "science", "proteine.repliement"),
+    ("alphafold", "science", "proteine.repliement"),
+    ("proteinmpnn", "science", "proteine.conception"),
+    ("rfdiffusion", "science", "proteine.conception"),
+    ("evo2", "science", "genome"),
+    ("geneformer", "science", "genome"),
+    ("earth2", "science", "meteo"),
+    ("fourcastnet", "science", "meteo"),
+    ("protein", "science", "proteine"),
 )
+
+#: Libellés français des codes de raison.
+REASON_LABELS: dict[str, str] = {
+    "chat.force": "forcé comme modèle de chat",
+    "chat.suppose": "supposé conversationnel (aucun motif non-chat)",
+    "embeddings": "modèle d'embeddings",
+    "rerank": "modèle de reclassement",
+    "retriever": "modèle de recherche",
+    "garde-fou": "modèle de garde-fou / sécurité",
+    "topic": "contrôle de sujet",
+    "jailbreak": "détection de contournement",
+    "clip": "encodeur image/texte",
+    "encodeur-visuel": "encodeur visuel",
+    "ocr": "reconnaissance de texte",
+    "document": "analyse de document",
+    "tableau": "analyse de tableau",
+    "graphique": "analyse de graphique",
+    "traduction": "modèle de traduction",
+    "traduction-parole": "traduction parole/texte",
+    "audio": "modèle audio",
+    "transcription": "transcription audio",
+    "tts": "synthèse vocale",
+    "animation": "animation faciale",
+    "image": "génération d'images",
+    "image3d": "génération d'images/3D",
+    "video": "modèle vidéo/monde",
+    "profondeur": "estimation de profondeur",
+    "segmentation": "segmentation",
+    "detection": "détection d'objets",
+    "molecule": "modèle moléculaire",
+    "docking": "amarrage moléculaire",
+    "proteine.repliement": "repliement de protéines",
+    "proteine.conception": "conception de protéines",
+    "proteine": "modèle de protéines",
+    "genome": "modèle génomique",
+    "meteo": "modèle météo",
+}
 
 #: Exceptions à l'heuristique : identifiants à traiter comme du chat malgré un
 #: motif non-chat présent dans leur nom. À compléter au besoin.
@@ -281,17 +358,28 @@ class ModelCategory:
     category: str  # "chat" | "other"
     family: str
     reason: str
+    reason_code: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        return {"category": self.category, "family": self.family, "reason": self.reason}
+        return {
+            "category": self.category,
+            "family": self.family,
+            "reason": self.reason,
+            "reason_code": self.reason_code,
+        }
+
+
+def _categorie(category: str, family: str, code: str) -> ModelCategory:
+    """Assemble une catégorie : le code pour l'interface, le français pour le reste."""
+    return ModelCategory(category, family, REASON_LABELS.get(code, code), code)
 
 
 def categorize_model(model_id: str) -> ModelCategory:
     """Devine si `model_id` est un modèle de chat ou un autre type de modèle."""
     ident = (model_id or "").lower()
     if ident in CHAT_OVERRIDES:
-        return ModelCategory("chat", "chat", "forcé comme modèle de chat")
-    for needle, family, reason in NON_CHAT_PATTERNS:
+        return _categorie("chat", "chat", "chat.force")
+    for needle, family, code in NON_CHAT_PATTERNS:
         if needle in ident:
-            return ModelCategory("other", family, reason)
-    return ModelCategory("chat", "chat", "supposé conversationnel (aucun motif non-chat)")
+            return _categorie("other", family, code)
+    return _categorie("chat", "chat", "chat.suppose")

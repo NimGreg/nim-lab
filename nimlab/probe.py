@@ -60,6 +60,7 @@ TOOL_INVALID_ARGS = "invalid_args"
 TOOL_WRONG_NAME = "wrong_name"
 TOOL_NO_CALL = "no_call"
 TOOL_ERROR = "error"
+TOOL_SKIPPED = "skipped"
 
 TOOL_LABELS = {
     TOOL_OK: "OUTIL OK",
@@ -67,6 +68,7 @@ TOOL_LABELS = {
     TOOL_WRONG_NAME: "MAUVAIS OUTIL",
     TOOL_NO_CALL: "PAS D'APPEL D'OUTIL",
     TOOL_ERROR: "ERREUR",
+    TOOL_SKIPPED: "NON TESTÉ",
 }
 
 
@@ -96,6 +98,8 @@ class ProbeResult:
     tool: dict[str, Any] | None = None
     requests_used: int = 0
     tested_at: str = field(default_factory=_now_iso)
+    #: Code stable quand le message vient d'ici plutot que de NIM.
+    message_code: str = ""
 
     @property
     def label(self) -> str:
@@ -145,12 +149,11 @@ def probe_model(
         result.tool = tool
         result.requests_used += used
     elif with_tools:
-        result.tool = {
-            "requested": True,
-            "verdict": TOOL_ERROR,
-            "label": "NON TESTÉ",
-            "message": "test d'outil ignoré : le modèle ne répond pas",
-        }
+        result.tool = _tool_detail(
+            TOOL_SKIPPED,
+            "test d'outil ignoré : le modèle ne répond pas",
+            code="outil.ignore",
+        )
     return result
 
 
@@ -222,6 +225,7 @@ def _probe_chat(
                 retry_after=verdict.retry_after,
                 total_ms=_ms(started),
                 requests_used=1,
+                message_code=verdict.message_code,
             )
 
         return _read_probe_stream(
@@ -278,6 +282,7 @@ def _read_probe_stream(
                     status=200,
                     total_ms=_ms(started),
                     requests_used=1,
+                    message_code="" if message else "flux.erreur",
                 )
             text, reasoning, finish, _tools = upstream.extract_delta(event)
             if (text or reasoning) and ttft is None:
@@ -329,13 +334,14 @@ def _read_probe_stream(
     chars = len(text)
 
     if ttft is None:
+        verdict = classify.BAD_STREAM
         if events:
-            verdict, message = classify.BAD_STREAM, "flux reçu sans aucun contenu ni raisonnement"
+            message, code = "flux reçu sans aucun contenu ni raisonnement", "flux.sans.contenu"
         elif response.bytes_read:
-            verdict = classify.BAD_STREAM
             message = "réponse reçue mais hors format SSE (aucun événement exploitable)"
+            code = "hors.sse"
         else:
-            verdict, message = classify.BAD_STREAM, "flux vide : aucun octet avant la fermeture"
+            message, code = "flux vide : aucun octet avant la fermeture", "flux.vide"
         return ProbeResult(
             model,
             verdict,
@@ -344,19 +350,21 @@ def _read_probe_stream(
             total_ms=total,
             requests_used=1,
             truncated=truncated,
+            message_code=code,
         )
 
     approx_tps = None
     if total and total > 0 and (chars or reasoning_chars):
         approx_tps = round(((chars + reasoning_chars) / 4) / (total / 1000.0), 2)
 
-    message = "répond"
+    message, code = "répond", "repond"
     if not chars and reasoning_chars:
         message = "répond uniquement par du raisonnement (reasoning_content)"
+        code = "repond.raisonnement"
     elif truncated:
-        message = "répond (lecture interrompue avant la fin)"
+        message, code = "répond (lecture interrompue avant la fin)", "repond.interrompu"
     elif not finished:
-        message = "répond (flux coupé avant la fin)"
+        message, code = "répond (flux coupé avant la fin)", "repond.coupe"
         truncated = True
 
     return ProbeResult(
@@ -398,12 +406,9 @@ def probe_tool_calling(
 
     if not limiter.acquire(stop_event):
         return (
-            {
-                "requested": True,
-                "verdict": TOOL_ERROR,
-                "label": "NON TESTÉ",
-                "message": "test d'outil annulé avant envoi",
-            },
+            _tool_detail(
+                TOOL_SKIPPED, "test d'outil annulé avant envoi", code="outil.annule"
+            ),
             0,
         )
 
@@ -429,8 +434,9 @@ def probe_tool_calling(
             return (
                 _tool_detail(
                     TOOL_ERROR,
-                    keystore.scrub(f"{verdict.label} : {verdict.message}", api_key),
+                    keystore.scrub(verdict.message, api_key),
                     status=verdict.status,
+                    code=verdict.message_code,
                 ),
                 1,
             )
@@ -448,12 +454,16 @@ def _tool_detail(
     status: int | None = None,
     name: str | None = None,
     arguments: Any = None,
+    code: str = "",
+    extrait: str = "",
 ) -> dict[str, Any]:
     return {
         "requested": True,
         "verdict": verdict,
         "label": TOOL_LABELS.get(verdict, verdict),
         "message": message,
+        "message_code": code,
+        "extrait": extrait,
         "status": status,
         "name": name,
         "arguments": arguments,
@@ -466,7 +476,7 @@ def _evaluate_tool_body(body: str, api_key: str) -> dict[str, Any]:
     try:
         data = json.loads(body)
     except ValueError:
-        return _tool_detail(TOOL_ERROR, "réponse non JSON", status=200)
+        return _tool_detail(TOOL_ERROR, "réponse non JSON", status=200, code="outil.non.json")
 
     choices = data.get("choices") if isinstance(data, dict) else None
     message = {}
@@ -481,6 +491,8 @@ def _evaluate_tool_body(body: str, api_key: str) -> dict[str, Any]:
             TOOL_NO_CALL,
             f"aucun tool_call ; texte renvoyé : {excerpt!r}" if excerpt else "aucun tool_call",
             status=200,
+            code="outil.sans.appel.texte" if excerpt else "outil.sans.appel",
+            extrait=excerpt,
         )
 
     call = calls[0] if isinstance(calls[0], dict) else {}
@@ -490,7 +502,11 @@ def _evaluate_tool_body(body: str, api_key: str) -> dict[str, Any]:
 
     if name != TOOL_SPEC[0]["function"]["name"]:
         return _tool_detail(
-            TOOL_WRONG_NAME, f"outil inattendu : {name!r}", status=200, name=name
+            TOOL_WRONG_NAME,
+            f"outil inattendu : {name!r}",
+            status=200,
+            name=name,
+            code="outil.mauvais.nom",
         )
 
     if isinstance(raw_args, dict):
@@ -505,14 +521,26 @@ def _evaluate_tool_body(body: str, api_key: str) -> dict[str, Any]:
                 status=200,
                 name=name,
                 arguments=keystore.scrub(str(raw_args)[:200], api_key),
+                code="outil.args.illisibles",
             )
 
     if not isinstance(parsed, dict):
         return _tool_detail(
-            TOOL_INVALID_ARGS, "arguments JSON qui ne sont pas un objet", status=200, name=name
+            TOOL_INVALID_ARGS,
+            "arguments JSON qui ne sont pas un objet",
+            status=200,
+            name=name,
+            code="outil.args.pas.objet",
         )
 
-    return _tool_detail(TOOL_OK, "tool_call bien formé", status=200, name=name, arguments=parsed)
+    return _tool_detail(
+        TOOL_OK,
+        "tool_call bien formé",
+        status=200,
+        name=name,
+        arguments=parsed,
+        code="outil.bien.forme",
+    )
 
 
 def _ms(started: float) -> float:

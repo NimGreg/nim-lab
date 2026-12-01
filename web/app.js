@@ -35,6 +35,8 @@
       dernierePrompt: null,
     },
     contextes: { chat: null, comp: null }, // page lue, par onglet
+    limiteur: null,
+    runs: [],
     comparaison: {
       selection: new Set(),
       enCours: false,
@@ -46,6 +48,78 @@
 
   const $ = (id) => document.getElementById(id);
   const texte = (value) => (value == null ? "" : String(value));
+  const t = (cle, params) => window.I18N.t(cle, params);
+  const existe = (cle) => window.I18N.existe(cle);
+
+  /* Textes ecrits par le JS : on retient de quoi les reecrire quand la langue
+   * change, puisque le balisage `data-i18n` ne couvre que le HTML statique. */
+  const rendus = new Map();
+
+  function poser(id, rendu) {
+    rendus.set(id, rendu);
+    const noeud = $(id);
+    if (noeud) noeud.textContent = rendu();
+  }
+
+  /** Libelle d'un verdict : la cle du code, le libelle du serveur en repli. */
+  function libelleVerdict(objet) {
+    if (!objet) return "";
+    if (objet.verdict && existe("verdict." + objet.verdict)) return t("verdict." + objet.verdict);
+    return texte(objet.label);
+  }
+
+  /** Libelle du verdict d'un test d'outil, meme principe. */
+  function libelleOutil(outil) {
+    if (!outil) return "";
+    if (outil.verdict && existe("outil.verdict." + outil.verdict)) {
+      return t("outil.verdict." + outil.verdict);
+    }
+    return texte(outil.label);
+  }
+
+  /**
+   * Message d'un objet venu du serveur. Traduit s'il porte un code ; laisse tel
+   * quel sinon, parce que le texte vient alors de NIM et n'est pas a nous.
+   */
+  function messageServeur(objet) {
+    if (!objet) return "";
+    const code = objet.message_code;
+    if (code && existe("msg." + code)) {
+      return t("msg." + code, {
+        statut: objet.status,
+        secondes: objet.retry_after == null ? "" : Math.round(objet.retry_after),
+        extrait: objet.extrait || "",
+        nom: objet.name || "",
+      });
+    }
+    return texte(objet.message);
+  }
+
+  /** Message d'une erreur de l'API locale : par code quand on le connait. */
+  function messageApi(err) {
+    if (!err) return t("erreur.inconnue");
+    if (err.code && existe("erreur." + err.code)) return t("erreur." + err.code);
+    return err.message || t("erreur.inconnue");
+  }
+
+  /** Raison du classement d'un modele, traduite par son code. */
+  function raisonModele(ligne) {
+    if (ligne.reason_code && existe("raison." + ligne.reason_code)) {
+      return t("raison." + ligne.reason_code);
+    }
+    return texte(ligne.reason);
+  }
+
+  function libelleFamille(famille) {
+    if (famille && existe("famille." + famille)) return t("famille." + famille);
+    return famille || t("famille.autre");
+  }
+
+  /** `finish_reason` : traduit quand c'est l'un de nos codes, brut sinon. */
+  function libelleFin(raison) {
+    if (raison && existe("fin." + raison)) return t("fin." + raison);
+    return texte(raison);
+  }
 
   // ------------------------------------------------------------- préférences #
 
@@ -118,12 +192,12 @@
     const reponse = await fetch(chemin, config);
     const type = reponse.headers.get("Content-Type") || "";
     if (!type.includes("application/json")) {
-      if (!reponse.ok) throw new Error("erreur HTTP " + reponse.status);
+      if (!reponse.ok) throw new Error(t("erreur.http", { statut: reponse.status }));
       return null;
     }
     const donnees = await reponse.json();
     if (!reponse.ok) {
-      const message = (donnees && donnees.error && donnees.error.message) || "erreur inconnue";
+      const message = (donnees && donnees.error && donnees.error.message) || t("erreur.inconnue");
       const erreur = new Error(message);
       erreur.code = donnees && donnees.error && donnees.error.code;
       erreur.statut = reponse.status;
@@ -134,7 +208,7 @@
 
   /** Lit un flux SSE renvoyé par le serveur local. */
   async function lireFlux(reponse, surEvenement) {
-    if (!reponse.body) throw new Error("flux non disponible dans ce navigateur");
+    if (!reponse.body) throw new Error(t("flux.indisponible"));
     const lecteur = reponse.body.getReader();
     const decodeur = new TextDecoder();
     let tampon = "";
@@ -177,26 +251,25 @@
   function majEntete() {
     const amont = $("puce-amont");
     const reglages = etat.reglages || {};
-    amont.textContent = "relais : " + (reglages.is_real_nim ? "NVIDIA NIM" : reglages.upstream_base || "?");
+    amont.textContent =
+      t("puce.relais") + (reglages.is_real_nim ? "NVIDIA NIM" : reglages.upstream_base || "?");
     // Un relais personnalisé (NIM auto-hébergé) n'est pas une anomalie ; seul un
     // relais vers la machine même signale un faux serveur de test.
     amont.className = "puce" + (reglages.relais_local ? " puce--alerte" : "");
-    amont.title = "Toutes les requêtes passent par " + texte(reglages.upstream_base);
+    amont.title = t("puce.relais.titre", { base: texte(reglages.upstream_base) });
 
     const cle = $("puce-cle");
     if (etat.cle.key_set) {
-      cle.textContent = "clé définie : " + texte(etat.cle.key_hint);
+      cle.textContent = t("puce.cle.definie", { indice: texte(etat.cle.key_hint) });
       cle.className = "puce puce--ok";
-      const sources = {
-        env: "variable d'environnement",
-        fichier: "fichier chiffré mémorisé",
-        ui: "saisie dans l'interface",
-      };
-      cle.title = "Source : " + (sources[etat.cle.key_source] || "inconnue");
+      const source = etat.cle.key_source;
+      cle.title = t("puce.cle.source", {
+        source: source && existe("source." + source) ? t("source." + source) : t("source.inconnue"),
+      });
     } else {
-      cle.textContent = "clé absente";
+      cle.textContent = t("puce.cle.absente");
       cle.className = "puce puce--erreur";
-      cle.title = "Aucune clé en mémoire du serveur";
+      cle.title = t("puce.cle.absente.titre");
     }
     $("bouton-catalogue").disabled = !etat.cle.key_set;
   }
@@ -209,26 +282,34 @@
     if (!possible) {
       $("memoriser-cle").checked = false;
       $("memoriser-cle").disabled = true;
-      $("texte-memoriser").textContent = etat.cle.storage_reason || "mémorisation indisponible";
+      const code = etat.cle.storage_reason_code;
+      $("texte-memoriser").textContent =
+        code && existe("msg." + code)
+          ? t("msg." + code)
+          : etat.cle.storage_reason || t("cle.stockage.indisponible");
       return;
     }
     $("memoriser-cle").disabled = false;
     $("memoriser-cle").checked = Boolean(etat.cle.key_stored);
     $("texte-memoriser").textContent = etat.cle.key_stored
-      ? "Clé mémorisée, chiffrée par Windows pour votre compte"
-      : "Se souvenir de la clé sur cette machine (chiffrée par Windows)";
-    bloc.title = etat.cle.storage_path ? "Fichier : " + etat.cle.storage_path : "";
+      ? t("cle.memorisee")
+      : t("cle.memoriser.long");
+    bloc.title = etat.cle.storage_path ? t("cle.fichier", { chemin: etat.cle.storage_path }) : "";
   }
 
   function majLimiteur(limiteur) {
     if (!limiteur) return;
+    etat.limiteur = limiteur;
     const puce = $("puce-debit");
     const budget = limiteur.rpm;
-    puce.textContent = limiteur.sent_last_window + " / " + budget + " req sur la dernière minute";
+    puce.textContent = t("debit.format", {
+      envoyees: limiteur.sent_last_window,
+      budget: budget,
+    });
     const charge = budget ? limiteur.sent_last_window / budget : 0;
     puce.className = "puce" + (charge >= 1 ? " puce--erreur" : charge >= 0.8 ? " puce--alerte" : "");
-    let detail = limiteur.active + " en cours, " + limiteur.queued + " en file";
-    if (limiteur.paused_for > 0) detail += ", pause " + limiteur.paused_for + " s (Retry-After)";
+    let detail = t("debit.detail", { actifs: limiteur.active, attente: limiteur.queued });
+    if (limiteur.paused_for > 0) detail += t("debit.pause", { secondes: limiteur.paused_for });
     puce.title = detail;
   }
 
@@ -242,13 +323,15 @@
     majEntete();
     majMemorisation();
     majLimiteur(donnees.limiter);
-    $("aide-prompt").textContent = "Prompt de test : « " + texte(donnees.probe_prompt) + " »";
+    const invite = texte(donnees.probe_prompt);
+    poser("aide-prompt", () => t("prompt.test", { prompt: invite }));
     $("reglage-concurrence").value = donnees.settings.concurrency;
     $("reglage-rpm").value = donnees.settings.rpm;
     $("reglage-delai").value = donnees.settings.probe_timeout;
     // 0 côté serveur = sans plafond : le champ reste vide.
     $("reglage-max-tokens").value = donnees.settings.probe_max_tokens || "";
-    afficherRuns(donnees.runs || []);
+    etat.runs = donnees.runs || [];
+    afficherRuns(etat.runs);
     majSelecteurChat();
     if (donnees.active_run) {
       etat.runCourant = donnees.active_run;
@@ -264,7 +347,7 @@
     const champ = $("saisie-cle");
     const valeur = champ.value.trim();
     if (!valeur) {
-      afficherMessage($("message-cle"), "Saisissez une clé.", "alerte");
+      afficherMessage($("message-cle"), t("cle.saisissez"), "alerte");
       return;
     }
     try {
@@ -278,18 +361,21 @@
       majEntete();
       majMemorisation();
       if (reponse.warning) {
-        afficherMessage($("message-cle"), "Clé en mémoire, mais " + reponse.warning, "alerte");
+        afficherMessage(
+          $("message-cle"),
+          t("cle.avertissement", { avertissement: reponse.warning }),
+          "alerte"
+        );
       } else {
         afficherMessage(
           $("message-cle"),
-          "Clé enregistrée : " +
-            etat.cle.key_hint +
-            (etat.cle.key_stored ? ", mémorisée chiffrée pour les prochains lancements" : ""),
+          t("cle.enregistree", { indice: etat.cle.key_hint }) +
+            (etat.cle.key_stored ? t("cle.enregistree.memorisee") : ""),
           "ok"
         );
       }
     } catch (err) {
-      afficherMessage($("message-cle"), "Refusée : " + err.message);
+      afficherMessage($("message-cle"), t("cle.refusee", { erreur: messageApi(err) }));
     }
   }
 
@@ -301,7 +387,7 @@
     majMemorisation();
     afficherMessage(
       $("message-cle"),
-      memorisee ? "Clé oubliée, fichier mémorisé supprimé." : "Clé oubliée.",
+      memorisee ? t("cle.oubliee.fichier") : t("cle.oubliee"),
       "ok"
     );
   }
@@ -359,7 +445,7 @@
     const bouton = $("bouton-catalogue");
     bouton.disabled = true;
     afficherMessage($("message-run"), "");
-    $("resume-catalogue").textContent = "Chargement du catalogue…";
+    poser("resume-catalogue", () => t("cat.chargement"));
     try {
       const donnees = await api("/api/models");
       etat.modeles = donnees.models || [];
@@ -367,17 +453,15 @@
       etat.selection = new Set(
         etat.modeles.filter((m) => categorieDe(m.id) === "chat").map((m) => m.id)
       );
-      $("resume-catalogue").textContent =
-        donnees.total +
-        " modèles listés, dont " +
-        donnees.chat +
-        " supposés conversationnels. Les non-chat ne sont pas sélectionnés par défaut.";
+      poser("resume-catalogue", () =>
+        t("cat.resume", { total: donnees.total, chat: donnees.chat })
+      );
       dessinerTableau();
       majSelecteurChat();
       await rafraichirEtat();
     } catch (err) {
-      $("resume-catalogue").textContent = "Catalogue indisponible.";
-      afficherMessage($("message-run"), "Catalogue : " + err.message);
+      poser("resume-catalogue", () => t("cat.indisponible"));
+      afficherMessage($("message-run"), t("cat.erreur", { erreur: messageApi(err) }));
     } finally {
       bouton.disabled = !etat.cle.key_set;
     }
@@ -393,6 +477,7 @@
         category: categorieDe(modele.id),
         family: modele.family,
         reason: modele.reason,
+        reason_code: modele.reason_code,
         resultat: etat.resultats.get(modele.id) || null,
       });
     });
@@ -403,6 +488,7 @@
           category: categorieDe(id),
           family: "",
           reason: "",
+          reason_code: "",
           resultat: resultat,
         });
       }
@@ -418,13 +504,13 @@
       case "category":
         return ligne.category;
       case "verdict":
-        return resultat ? resultat.label : "￿";
+        return resultat ? libelleVerdict(resultat) : "￿";
       case "ttft_ms":
       case "total_ms":
       case "approx_tps":
         return resultat && resultat[colonne] != null ? resultat[colonne] : null;
       case "tool":
-        return resultat && resultat.tool ? resultat.tool.label : "￿";
+        return resultat && resultat.tool ? libelleOutil(resultat.tool) : "￿";
       default:
         return ligne.id;
     }
@@ -440,7 +526,7 @@
       if (va == null) return 1; // valeurs manquantes toujours en bas
       if (vb == null) return -1;
       if (typeof va === "number" && typeof vb === "number") return (va - vb) * signe;
-      return String(va).localeCompare(String(vb), "fr") * signe;
+      return String(va).localeCompare(String(vb), window.I18N.langue()) * signe;
     });
   }
 
@@ -455,13 +541,16 @@
   function detailResultat(resultat) {
     if (!resultat) return "";
     const morceaux = [];
-    if (resultat.excerpt) morceaux.push("« " + resultat.excerpt + " »");
-    if (resultat.message) morceaux.push(resultat.message);
-    if (resultat.used_reasoning) morceaux.push("raisonnement présent");
-    if (resultat.content_empty) morceaux.push("aucun contenu hors raisonnement");
-    if (resultat.truncated) morceaux.push("lecture tronquée");
-    if (resultat.eol_date) morceaux.push("fin de vie : " + resultat.eol_date);
-    if (resultat.retry_after != null) morceaux.push("Retry-After : " + resultat.retry_after + " s");
+    if (resultat.excerpt) morceaux.push(t("detail.extrait", { extrait: resultat.excerpt }));
+    const message = messageServeur(resultat);
+    if (message) morceaux.push(message);
+    if (resultat.used_reasoning) morceaux.push(t("detail.raisonnement"));
+    if (resultat.content_empty) morceaux.push(t("detail.sans.contenu"));
+    if (resultat.truncated) morceaux.push(t("detail.tronquee"));
+    if (resultat.eol_date) morceaux.push(t("detail.eol", { date: resultat.eol_date }));
+    if (resultat.retry_after != null) {
+      morceaux.push(t("detail.retry", { secondes: resultat.retry_after }));
+    }
     if (resultat.status) morceaux.push("HTTP " + resultat.status);
     return morceaux.join(" · ");
   }
@@ -478,8 +567,8 @@
       const sac = [
         ligne.id,
         ligne.family,
-        ligne.resultat ? ligne.resultat.label : "",
-        ligne.resultat ? ligne.resultat.message : "",
+        libelleVerdict(ligne.resultat),
+        messageServeur(ligne.resultat),
       ]
         .join(" ")
         .toLowerCase();
@@ -493,7 +582,7 @@
       const cocher = document.createElement("input");
       cocher.type = "checkbox";
       cocher.checked = etat.selection.has(ligne.id);
-      cocher.setAttribute("aria-label", "Sélectionner " + ligne.id);
+      cocher.setAttribute("aria-label", t("tableau.selectionner", { modele: ligne.id }));
       cocher.addEventListener("change", function () {
         if (cocher.checked) etat.selection.add(ligne.id);
         else etat.selection.delete(ligne.id);
@@ -511,8 +600,9 @@
       const bouton = document.createElement("button");
       bouton.type = "button";
       bouton.className = "categorie";
-      bouton.textContent = ligne.category === "chat" ? "chat" : ligne.family || "autre";
-      bouton.title = (ligne.reason || "") + " — cliquer pour reclasser à la main";
+      bouton.textContent =
+        ligne.category === "chat" ? t("famille.chat") : libelleFamille(ligne.family);
+      bouton.title = t("categorie.reclasser", { raison: raisonModele(ligne) });
       bouton.addEventListener("click", function () {
         etat.categories.set(ligne.id, ligne.category === "chat" ? "other" : "chat");
         sauverPrefs({ categories: Array.from(etat.categories.entries()) });
@@ -526,7 +616,7 @@
       if (ligne.resultat) {
         const etiquette = document.createElement("span");
         etiquette.className = classeEtiquette(ligne.resultat.verdict);
-        etiquette.textContent = ligne.resultat.label;
+        etiquette.textContent = libelleVerdict(ligne.resultat);
         tdStatut.appendChild(etiquette);
       } else {
         tdStatut.textContent = "—";
@@ -546,8 +636,8 @@
         const outil = ligne.resultat.tool;
         const etiquette = document.createElement("span");
         etiquette.className = "etiquette" + (outil.ok ? " etiquette--ok" : " etiquette--alerte");
-        etiquette.textContent = outil.label;
-        etiquette.title = texte(outil.message);
+        etiquette.textContent = libelleOutil(outil);
+        etiquette.title = messageServeur(outil);
         tdOutil.appendChild(etiquette);
       } else {
         tdOutil.textContent = "—";
@@ -567,8 +657,8 @@
       const td = document.createElement("td");
       td.colSpan = 9;
       td.textContent = etat.modeles.length
-        ? "Aucun modèle ne correspond au filtre."
-        : "Chargez le catalogue pour commencer.";
+        ? t("tableau.aucun.filtre")
+        : t("tableau.chargez");
       td.className = "extrait";
       tr.appendChild(td);
       corps.appendChild(tr);
@@ -601,14 +691,15 @@
     const requetes = nombre * (outils ? 2 : 1);
     const rpm = Number($("reglage-rpm").value) || 1;
     const minutes = requetes / rpm;
-    let message =
-      nombre +
-      " modèle(s) sélectionné(s) → " +
-      requetes +
-      " requête(s) vers NIM" +
-      (outils ? " (test + outils)" : "");
-    if (requetes > rpm) {
-      message += " ; environ " + (Math.round(minutes * 10) / 10) + " min au budget de " + rpm + " req/min";
+    let message = nombre
+      ? t("estimation.format", { modeles: nombre, requetes: requetes }) +
+        (outils ? t("estimation.outils") : "")
+      : t("estimation.aucun");
+    if (nombre && requetes > rpm) {
+      message += t("estimation.minutes", {
+        minutes: Math.round(minutes * 10) / 10,
+        rpm: rpm,
+      });
     }
     $("estimation").textContent = message;
     const enCours = Boolean(etat.fluxRun);
@@ -641,7 +732,7 @@
         },
       });
     } catch (err) {
-      afficherMessage($("message-run"), "Réglages : " + err.message);
+      afficherMessage($("message-run"), t("reglages.erreur", { erreur: messageApi(err) }));
     }
   }
 
@@ -667,7 +758,7 @@
       $("progression").value = 0;
       suivreRun(reponse.run.id);
     } catch (err) {
-      afficherMessage($("message-run"), "Lancement refusé : " + err.message);
+      afficherMessage($("message-run"), t("run.lancement.refuse", { erreur: messageApi(err) }));
     }
   }
 
@@ -676,17 +767,19 @@
     const controleur = new AbortController();
     etat.fluxRun = controleur;
     majEstimation();
-    $("etat-run").textContent = "run en cours…";
+    poser("etat-run", () => t("run.encours"));
     try {
       const reponse = await fetch("/api/runs/" + encodeURIComponent(runId) + "/events", {
         headers: EN_TETE,
         signal: controleur.signal,
       });
-      if (!reponse.ok) throw new Error("suivi indisponible (HTTP " + reponse.status + ")");
+      if (!reponse.ok) {
+        throw new Error(t("run.suivi.indisponible", { statut: reponse.status }));
+      }
       await lireFlux(reponse, traiterEvenementRun);
     } catch (err) {
       if (err.name !== "AbortError") {
-        afficherMessage($("message-run"), "Suivi interrompu : " + err.message);
+        afficherMessage($("message-run"), t("run.suivi.interrompu", { erreur: messageApi(err) }));
       }
     } finally {
       etat.fluxRun = null;
@@ -701,32 +794,40 @@
       etat.runCourant = evenement.run;
       $("progression").max = evenement.run.total || 1;
       $("progression").value = 0;
-      $("etat-run").textContent =
-        "0 / " + evenement.run.total + " — jusqu'à " + evenement.estimated_requests + " requêtes";
+      poser("etat-run", () =>
+        t("run.debut", {
+          total: evenement.run.total,
+          requetes: evenement.estimated_requests,
+        })
+      );
     } else if (evenement.type === "result") {
       etat.resultats.set(evenement.result.model, evenement.result);
       $("progression").max = evenement.total;
       $("progression").value = evenement.done;
-      $("etat-run").textContent =
-        evenement.done + " / " + evenement.total + " — " + evenement.requests_used + " requêtes envoyées";
+      poser("etat-run", () =>
+        t("run.progression", {
+          faits: evenement.done,
+          total: evenement.total,
+          requetes: evenement.requests_used,
+        })
+      );
       dessinerTableau();
     } else if (evenement.type === "stopping") {
-      $("etat-run").textContent = "arrêt demandé…";
+      poser("etat-run", () => t("run.arret.demande"));
     } else if (evenement.type === "run_finished") {
       etat.runCourant = evenement.run;
       const resume = evenement.run;
-      $("etat-run").textContent =
-        (resume.state === "stopped" ? "arrêté" : "terminé") +
-        " — " +
-        resume.ok +
-        " OK sur " +
-        resume.done +
-        " testés, " +
-        resume.requests_used +
-        " requêtes";
+      poser("etat-run", () =>
+        t("run.resume", {
+          etat: resume.state === "stopped" ? t("run.arrete") : t("run.termine"),
+          ok: resume.ok,
+          total: resume.done,
+          requetes: resume.requests_used,
+        })
+      );
       majSelecteurChat();
     } else if (evenement.type === "error") {
-      afficherMessage($("message-run"), evenement.message);
+      afficherMessage($("message-run"), messageServeur(evenement));
     }
   }
 
@@ -734,9 +835,9 @@
     if (!etat.runCourant) return;
     try {
       await api("/api/runs/" + encodeURIComponent(etat.runCourant.id) + "/stop", { method: "POST" });
-      $("etat-run").textContent = "arrêt demandé…";
+      poser("etat-run", () => t("run.arret.demande"));
     } catch (err) {
-      afficherMessage($("message-run"), "Arrêt : " + err.message);
+      afficherMessage($("message-run"), t("run.arret.erreur", { erreur: messageApi(err) }));
     }
   }
 
@@ -747,7 +848,7 @@
    */
   async function quelsModelesRepondent() {
     if (!etat.cle.key_set) {
-      afficherMessage($("message-run"), "Définissez d'abord la clé API.", "alerte");
+      afficherMessage($("message-run"), t("cle.dabord"), "alerte");
       return;
     }
     if (etat.fluxRun) return;
@@ -755,22 +856,16 @@
     if (!etat.modeles.length) await chargerCatalogue();
     const chat = etat.modeles.filter((m) => categorieDe(m.id) === "chat").map((m) => m.id);
     if (!chat.length) {
-      afficherMessage($("message-run"), "Aucun modèle conversationnel dans le catalogue.", "alerte");
+      afficherMessage($("message-run"), t("cat.aucun.chat"), "alerte");
       return;
     }
     const requetes = chat.length * ($("reglage-outils").checked ? 2 : 1);
     const rpm = Number($("reglage-rpm").value) || 1;
     const minutes = Math.round((requetes / rpm) * 10) / 10;
     const question =
-      "Tester les " +
-      chat.length +
-      " modèles conversationnels du catalogue ?\n\n" +
-      requetes +
-      " requêtes vers NIM, soit environ " +
-      minutes +
-      " min au budget de " +
-      rpm +
-      " req/min.";
+      t("confirm.chat", { nombre: chat.length }) +
+      "\n\n" +
+      t("confirm.detail", { requetes: requetes, minutes: minutes, rpm: rpm });
     if (!window.confirm(question)) return;
     etat.selection = new Set(chat);
     dessinerTableau();
@@ -783,15 +878,9 @@
     const rpm = Number($("reglage-rpm").value) || 1;
     const minutes = Math.round((requetes / rpm) * 10) / 10;
     const question =
-      "Tester les " +
-      tous.length +
-      " modèles du catalogue, y compris les non-chat ?\n\n" +
-      requetes +
-      " requêtes vers NIM, soit environ " +
-      minutes +
-      " min au budget de " +
-      rpm +
-      " req/min.";
+      t("confirm.tous", { nombre: tous.length }) +
+      "\n\n" +
+      t("confirm.detail", { requetes: requetes, minutes: minutes, rpm: rpm });
     if (!window.confirm(question)) return;
     etat.selection = new Set(tous);
     dessinerTableau();
@@ -816,10 +905,10 @@
     const contenu = liste.join("\n");
     try {
       await navigator.clipboard.writeText(contenu);
-      afficherMessage($("message-run"), liste.length + " identifiants copiés.", "ok");
+      afficherMessage($("message-run"), t("copie.faite", { nombre: liste.length }), "ok");
     } catch (err) {
       telecharger("modeles-ok.txt", contenu, "text/plain;charset=utf-8");
-      afficherMessage($("message-run"), "Presse-papiers refusé : fichier téléchargé à la place.", "alerte");
+      afficherMessage($("message-run"), t("copie.refusee"), "alerte");
     }
   }
 
@@ -829,7 +918,7 @@
       const donnees = await api("/api/runs/" + encodeURIComponent(etat.runCourant.id));
       telecharger(etat.runCourant.id + ".json", JSON.stringify(donnees.run, null, 2), "application/json");
     } catch (err) {
-      afficherMessage($("message-run"), "Export : " + err.message);
+      afficherMessage($("message-run"), t("export.erreur", { erreur: messageApi(err) }));
     }
   }
 
@@ -840,7 +929,7 @@
     liste.textContent = "";
     if (!runs.length) {
       const li = document.createElement("li");
-      li.textContent = "Aucun run enregistré pour l'instant.";
+      li.textContent = t("hist.vide");
       liste.appendChild(li);
       return;
     }
@@ -853,24 +942,24 @@
 
       const resume = document.createElement("span");
       resume.className = "puce";
-      resume.textContent = run.ok + " OK / " + run.total + " testés";
+      resume.textContent = t("hist.resume", { ok: run.ok, total: run.total });
       li.appendChild(resume);
 
       if (run.options && run.options.tool_test) {
         const outils = document.createElement("span");
         outils.className = "puce";
-        outils.textContent = "outils testés";
+        outils.textContent = t("hist.outils");
         li.appendChild(outils);
       }
 
       const requetes = document.createElement("span");
       requetes.className = "puce";
-      requetes.textContent = run.requests_used + " requêtes";
+      requetes.textContent = t("hist.requetes", { nombre: run.requests_used });
       li.appendChild(requetes);
 
       const charger = document.createElement("button");
       charger.type = "button";
-      charger.textContent = "Afficher";
+      charger.textContent = t("hist.afficher");
       charger.addEventListener("click", () => chargerRun(run.id));
       li.appendChild(charger);
 
@@ -889,10 +978,11 @@
       dessinerTableau();
       majSelecteurChat();
       activerOnglet("onglet-modeles");
-      $("etat-run").textContent =
-        "run " + runId + " — " + donnees.run.ok + " OK sur " + donnees.run.total;
+      poser("etat-run", () =>
+        t("run.charge", { id: runId, ok: donnees.run.ok, total: donnees.run.total })
+      );
     } catch (err) {
-      afficherMessage($("message-run"), "Chargement du run : " + err.message);
+      afficherMessage($("message-run"), t("hist.erreur", { erreur: messageApi(err) }));
     }
   }
 
@@ -906,18 +996,18 @@
     const ok = modelesOk();
     const connus = ok.length ? ok : etat.derniersOk;
     const groupes = [];
-    if (etat.modelesManuels.length) groupes.push(["Saisis à la main", etat.modelesManuels]);
-    if (connus.length) groupes.push(["Modèles OK du dernier test", connus]);
+    if (etat.modelesManuels.length) groupes.push([t("groupe.manuels"), etat.modelesManuels]);
+    if (connus.length) groupes.push([t("groupe.ok"), connus]);
     const chat = etat.modeles.filter((m) => categorieDe(m.id) === "chat").map((m) => m.id);
     const restants = chat.filter((id) => !connus.includes(id));
-    if (restants.length) groupes.push(["Catalogue (supposés chat)", restants]);
+    if (restants.length) groupes.push([t("groupe.catalogue"), restants]);
     const autres = etat.modeles.filter((m) => categorieDe(m.id) !== "chat").map((m) => m.id);
-    if (autres.length) groupes.push(["Autres modèles", autres]);
+    if (autres.length) groupes.push([t("groupe.autres"), autres]);
 
     if (!groupes.length) {
       const vide = document.createElement("option");
       vide.value = "";
-      vide.textContent = "Chargez le catalogue ou lancez un test";
+      vide.textContent = t("select.vide");
       select.appendChild(vide);
     }
 
@@ -934,7 +1024,7 @@
     });
     const saisie = document.createElement("option");
     saisie.value = SAISIE_MANUELLE;
-    saisie.textContent = "Saisir un identifiant…";
+    saisie.textContent = t("select.saisir");
     select.appendChild(saisie);
 
     if (choisi) select.value = choisi;
@@ -946,7 +1036,7 @@
 
   /** Demande un identifiant de modèle quand le catalogue n'est pas chargé. */
   function saisirModele() {
-    const identifiant = (window.prompt("Identifiant du modèle (ex. meta/llama-3.3-70b-instruct)") || "").trim();
+    const identifiant = (window.prompt(t("prompt.identifiant")) || "").trim();
     if (!identifiant) {
       majSelecteurChat();
       return;
@@ -964,7 +1054,8 @@
     bulle.className = "bulle bulle--" + (classe || CLASSES_ROLE[role] || "assistant");
     const etiquette = document.createElement("div");
     etiquette.className = "bulle__role";
-    etiquette.textContent = role === "user" ? "vous" : role === "assistant" ? "modèle" : role;
+    etiquette.textContent =
+      role === "user" ? t("role.vous") : role === "assistant" ? t("role.modele") : role;
     bulle.appendChild(etiquette);
     const corps = document.createElement("div");
     corps.className = "bulle__corps";
@@ -999,7 +1090,7 @@
     const details = document.createElement("details");
     details.className = "raisonnement";
     const resume = document.createElement("summary");
-    resume.textContent = "Raisonnement du modèle";
+    resume.textContent = t("raisonnement.resume");
     details.appendChild(resume);
     const pre = document.createElement("pre");
     pre.textContent = texteRaisonnement;
@@ -1009,23 +1100,30 @@
 
   function formaterStats(evenement) {
     const morceaux = [];
-    if (evenement.ttft_ms != null) morceaux.push("TTFT " + Math.round(evenement.ttft_ms) + " ms");
-    if (evenement.total_ms != null) morceaux.push("durée " + Math.round(evenement.total_ms) + " ms");
+    if (evenement.ttft_ms != null) {
+      morceaux.push(t("stats.ttft", { ms: Math.round(evenement.ttft_ms) }));
+    }
+    if (evenement.total_ms != null) {
+      morceaux.push(t("stats.duree", { ms: Math.round(evenement.total_ms) }));
+    }
     if (evenement.tokens_per_s != null) {
       morceaux.push(
-        evenement.tokens_per_s + " tok/s" + (evenement.tokens_estimated ? " (estimé)" : "")
+        t("stats.tps", { tps: evenement.tokens_per_s }) +
+          (evenement.tokens_estimated ? t("stats.estime") : "")
       );
     }
-    if (evenement.tokens != null) morceaux.push(evenement.tokens + " tokens de sortie");
-    else if (evenement.chars) morceaux.push(evenement.chars + " caractères");
-    if (evenement.finish_reason) morceaux.push("fin : " + evenement.finish_reason);
+    if (evenement.tokens != null) morceaux.push(t("stats.tokens", { nombre: evenement.tokens }));
+    else if (evenement.chars) morceaux.push(t("stats.caracteres", { nombre: evenement.chars }));
+    if (evenement.finish_reason) {
+      morceaux.push(t("stats.fin", { raison: libelleFin(evenement.finish_reason) }));
+    }
     return morceaux.join(" · ");
   }
 
   async function envoyerChat(contenu) {
     const modele = $("chat-modele").value;
     if (!modele) {
-      afficherMessage($("message-chat"), "Choisissez un modèle (chargez le catalogue si besoin).", "alerte");
+      afficherMessage($("message-chat"), t("chat.choisir"), "alerte");
       return;
     }
     if (etat.chat.enCours) return;
@@ -1068,10 +1166,10 @@
         }),
       });
       if (!requete.ok) {
-        let message = "HTTP " + requete.status;
+        let message = t("erreur.http", { statut: requete.status });
         try {
           const donnees = await requete.json();
-          if (donnees && donnees.error) message = donnees.error.message;
+          if (donnees && donnees.error) message = messageApi(donnees.error);
         } catch (err) {
           /* corps non JSON */
         }
@@ -1099,9 +1197,9 @@
       });
     } catch (err) {
       if (err.name === "AbortError") {
-        stats = "interrompu par l'utilisateur";
+        stats = t("stats.interrompu");
       } else {
-        erreur = { label: "ERREUR", message: err.message };
+        erreur = { label: t("erreur.generique"), message: err.message };
       }
     } finally {
       etat.chat.enCours = false;
@@ -1129,15 +1227,17 @@
   function afficherErreurChat(erreur) {
     const { corps } = creerBulle("assistant", "erreur");
     const titre = document.createElement("strong");
-    titre.textContent = texte(erreur.label || "ERREUR") + " ";
+    titre.textContent = (libelleVerdict(erreur) || t("erreur.generique")) + " ";
     corps.appendChild(titre);
     const message = document.createElement("span");
-    message.textContent = texte(erreur.message);
+    message.textContent = messageServeur(erreur);
     corps.appendChild(message);
 
     const details = [];
-    if (erreur.eol_date) details.push("fin de vie annoncée le " + erreur.eol_date);
-    if (erreur.retry_after != null) details.push("réessayer dans " + erreur.retry_after + " s");
+    if (erreur.eol_date) details.push(t("erreur.eol.annoncee", { date: erreur.eol_date }));
+    if (erreur.retry_after != null) {
+      details.push(t("erreur.reessayer", { secondes: erreur.retry_after }));
+    }
     if (erreur.status) details.push("HTTP " + erreur.status);
     if (details.length) {
       const sous = document.createElement("div");
@@ -1150,14 +1250,14 @@
     action.className = "barre-actions espace-haut";
     const changer = document.createElement("button");
     changer.type = "button";
-    changer.textContent = "Changer de modèle";
+    changer.textContent = t("bouton.changer.modele");
     changer.addEventListener("click", function () {
       $("chat-modele").focus();
     });
     action.appendChild(changer);
     const reessayer = document.createElement("button");
     reessayer.type = "button";
-    reessayer.textContent = "Réessayer";
+    reessayer.textContent = t("bouton.reessayer");
     reessayer.addEventListener("click", regenerer);
     action.appendChild(reessayer);
     corps.appendChild(action);
@@ -1182,19 +1282,28 @@
   }
 
   function exporterConversation() {
-    const lignes = ["# Conversation NIM Lab", ""];
-    lignes.push("- Modèle : `" + $("chat-modele").value + "`");
-    lignes.push("- Date : " + new Date().toISOString());
+    const lignes = [t("md.conversation"), ""];
+    lignes.push(t("md.modele") + "`" + $("chat-modele").value + "`");
+    lignes.push(t("md.date") + new Date().toISOString());
     const systeme = $("chat-systeme").value.trim();
-    if (systeme) lignes.push("- Prompt système : " + JSON.stringify(systeme));
+    if (systeme) lignes.push(t("md.systeme") + JSON.stringify(systeme));
     lignes.push("");
     etat.chat.messages.forEach(function (message) {
-      lignes.push(message.role === "user" ? "## Vous" : "## Modèle");
+      lignes.push(message.role === "user" ? t("md.titre.vous") : t("md.titre.modele"));
       lignes.push("");
       if (message.reasoning) {
-        lignes.push("<details><summary>Raisonnement</summary>", "", "```", message.reasoning, "```", "", "</details>", "");
+        lignes.push(
+          "<details><summary>" + t("md.raisonnement") + "</summary>",
+          "",
+          "```",
+          message.reasoning,
+          "```",
+          "",
+          "</details>",
+          ""
+        );
       }
-      lignes.push(message.content || "_(vide)_");
+      lignes.push(message.content || t("md.vide"));
       if (message.stats) lignes.push("", "_" + message.stats + "_");
       lignes.push("");
     });
@@ -1208,14 +1317,14 @@
     const ok = modelesOk();
     const connus = ok.length ? ok : etat.derniersOk;
     const groupes = [];
-    if (connus.length) groupes.push(["Modèles OK du dernier test", connus]);
+    if (connus.length) groupes.push([t("groupe.ok"), connus]);
     const manuels = etat.modelesManuels.filter((id) => !connus.includes(id));
-    if (manuels.length) groupes.push(["Saisis à la main", manuels]);
+    if (manuels.length) groupes.push([t("groupe.manuels"), manuels]);
     const chat = etat.modeles
       .filter((m) => categorieDe(m.id) === "chat")
       .map((m) => m.id)
       .filter((id) => !connus.includes(id) && !manuels.includes(id));
-    if (chat.length) groupes.push(["Catalogue (supposés chat)", chat]);
+    if (chat.length) groupes.push([t("groupe.catalogue"), chat]);
     return groupes;
   }
 
@@ -1227,7 +1336,7 @@
     if (!groupes.length) {
       const vide = document.createElement("p");
       vide.className = "aide";
-      vide.textContent = "Lancez un test ou chargez le catalogue pour choisir des modèles.";
+      vide.textContent = t("comp.liste.vide");
       zone.appendChild(vide);
       majEstimationComparaison();
       return;
@@ -1243,7 +1352,7 @@
         ligne.className = "champ champ--ligne";
         const coche = document.createElement("input");
         coche.type = "checkbox";
-        coche.setAttribute("aria-label", "Comparer " + id);
+        coche.setAttribute("aria-label", t("comp.aria.comparer", { modele: id }));
         coche.checked = etat.comparaison.selection.has(id);
         coche.addEventListener("change", function () {
           if (coche.checked) etat.comparaison.selection.add(id);
@@ -1267,16 +1376,13 @@
     const simultanes =
       Number($("reglage-concurrence").value) || Number(etat.reglages.concurrency) || 1;
     if (!nombre) {
-      $("comp-estimation").textContent = "Aucun modèle coché.";
+      $("comp-estimation").textContent = t("comp.vide");
     } else {
-      $("comp-estimation").textContent =
-        nombre +
-        (nombre > 1 ? " modèles cochés → " : " modèle coché → ") +
-        nombre +
-        (nombre > 1 ? " requêtes" : " requête") +
-        " vers NIM, " +
-        simultanes +
-        " à la fois au plus.";
+      $("comp-estimation").textContent = t("comp.estimation", {
+        modeles: nombre,
+        requetes: nombre,
+        concurrence: simultanes,
+      });
     }
     majBoutonsComparaison();
   }
@@ -1291,6 +1397,7 @@
   function creerColonne(id) {
     const colonne = document.createElement("article");
     colonne.className = "colonne";
+    colonne.dataset.modele = id;
 
     const entete = document.createElement("div");
     entete.className = "colonne__entete";
@@ -1301,8 +1408,8 @@
 
     const outils = document.createElement("div");
     outils.className = "colonne__outils";
-    const agrandir = boutonColonne("⤢", "Agrandir " + id);
-    const masquer = boutonColonne("−", "Masquer " + id);
+    const agrandir = boutonColonne("⤢", t("comp.agrandir", { modele: id }));
+    const masquer = boutonColonne("−", t("comp.masquer", { modele: id }));
     outils.appendChild(agrandir);
     outils.appendChild(masquer);
     entete.appendChild(outils);
@@ -1310,7 +1417,7 @@
 
     const stats = document.createElement("p");
     stats.className = "colonne__stats";
-    stats.textContent = "en attente d'un créneau…";
+    stats.textContent = t("comp.attente") + "…";
     colonne.appendChild(stats);
     const corps = document.createElement("div");
     corps.className = "colonne__corps curseur";
@@ -1319,21 +1426,29 @@
     agrandir.addEventListener("click", function () {
       const grande = colonne.classList.toggle("colonne--agrandie");
       agrandir.setAttribute("aria-pressed", grande ? "true" : "false");
-      nommerBouton(agrandir, (grande ? "Réduire " : "Agrandir ") + id, grande ? "⤡" : "⤢");
+      nommerBouton(
+        agrandir,
+        t(grande ? "comp.reduire" : "comp.agrandir", { modele: id }),
+        grande ? "⤡" : "⤢"
+      );
       if (grande) {
         colonne.classList.remove("colonne--masquee");
         masquer.setAttribute("aria-expanded", "true");
-        nommerBouton(masquer, "Masquer " + id, "−");
+        nommerBouton(masquer, t("comp.masquer", { modele: id }), "−");
       }
     });
     masquer.addEventListener("click", function () {
       const repliee = colonne.classList.toggle("colonne--masquee");
       masquer.setAttribute("aria-expanded", repliee ? "false" : "true");
-      nommerBouton(masquer, (repliee ? "Afficher " : "Masquer ") + id, repliee ? "+" : "−");
+      nommerBouton(
+        masquer,
+        t(repliee ? "comp.afficher" : "comp.masquer", { modele: id }),
+        repliee ? "+" : "−"
+      );
       if (repliee) {
         colonne.classList.remove("colonne--agrandie");
         agrandir.setAttribute("aria-pressed", "false");
-        nommerBouton(agrandir, "Agrandir " + id, "⤢");
+        nommerBouton(agrandir, t("comp.agrandir", { modele: id }), "⤢");
       }
       majBoutonToutAfficher();
     });
@@ -1362,7 +1477,7 @@
     const masquees = $("comp-colonnes").querySelectorAll(".colonne--masquee").length;
     const bouton = $("comp-tout-afficher");
     bouton.hidden = masquees === 0;
-    bouton.textContent = "Tout afficher (" + masquees + " masqué" + (masquees > 1 ? "s" : "") + ")";
+    bouton.textContent = t("comp.tout.afficher.nombre", { nombre: masquees });
   }
 
   function toutAfficherColonnes() {
@@ -1373,7 +1488,7 @@
         const masquer = colonne.querySelectorAll(".bouton-colonne")[1];
         if (masquer) {
           masquer.setAttribute("aria-expanded", "true");
-          nommerBouton(masquer, masquer.title.replace("Afficher ", "Masquer "), "−");
+          nommerBouton(masquer, t("comp.masquer", { modele: colonne.dataset.modele || "" }), "−");
         }
       });
     majBoutonToutAfficher();
@@ -1391,10 +1506,12 @@
     // Un modèle à raisonnement peut rester muet 20 s : on montre le temps qui passe
     // pour que la colonne ne paraisse pas figée.
     const debut = performance.now();
-    let etiquette = "en attente d'un créneau";
+    let etiquette = t("comp.attente");
     const minuteur = setInterval(function () {
-      colonne.stats.textContent =
-        etiquette + "… " + Math.round((performance.now() - debut) / 1000) + " s";
+      colonne.stats.textContent = t("comp.attente.secondes", {
+        etiquette: etiquette,
+        secondes: Math.round((performance.now() - debut) / 1000),
+      });
     }, 1000);
 
     try {
@@ -1414,10 +1531,10 @@
         }),
       });
       if (!requete.ok) {
-        let message = "HTTP " + requete.status;
+        let message = t("erreur.http", { statut: requete.status });
         try {
           const donnees = await requete.json();
-          if (donnees && donnees.error) message = donnees.error.message;
+          if (donnees && donnees.error) message = messageApi(donnees.error);
         } catch (err) {
           /* corps non JSON */
         }
@@ -1426,7 +1543,7 @@
 
       await lireFlux(requete, function (evenement) {
         if (evenement.type === "start") {
-          etiquette = "en cours";
+          etiquette = t("comp.encours");
         } else if (evenement.type === "delta") {
           reponse += evenement.text;
           colonne.corps.innerHTML = window.NimMarkdown.render(reponse);
@@ -1444,22 +1561,24 @@
         }
       });
     } catch (err) {
-      if (err.name === "AbortError") stats = "interrompu par l'utilisateur";
-      else erreur = { label: "ERREUR", message: err.message };
+      if (err.name === "AbortError") stats = t("stats.interrompu");
+      else erreur = { label: t("erreur.generique"), message: err.message };
     }
 
     clearInterval(minuteur);
     colonne.corps.classList.remove("curseur");
     if (erreur) {
       colonne.racine.classList.add("colonne--erreur");
-      const details = [erreur.label || "ERREUR"];
+      const details = [libelleVerdict(erreur) || t("erreur.generique")];
       if (erreur.status) details.push("HTTP " + erreur.status);
-      if (erreur.eol_date) details.push("fin de vie : " + erreur.eol_date);
-      if (erreur.retry_after) details.push("réessayer dans " + erreur.retry_after + " s");
+      if (erreur.eol_date) details.push(t("detail.eol", { date: erreur.eol_date }));
+      if (erreur.retry_after) {
+        details.push(t("erreur.reessayer", { secondes: erreur.retry_after }));
+      }
       colonne.stats.textContent = details.join(" · ");
-      colonne.corps.textContent = erreur.message || "";
+      colonne.corps.textContent = messageServeur(erreur);
     } else {
-      colonne.stats.textContent = stats || "terminé";
+      colonne.stats.textContent = stats || t("comp.termine");
     }
     etat.comparaison.resultats.push({
       modele: id,
@@ -1474,7 +1593,7 @@
     const modeles = Array.from(etat.comparaison.selection);
     if (etat.comparaison.enCours || !modeles.length || !prompt) return;
     if (!etat.cle.key_set) {
-      afficherMessage($("message-comparer"), "Définissez d'abord la clé API.", "alerte");
+      afficherMessage($("message-comparer"), t("cle.dabord"), "alerte");
       return;
     }
     afficherMessage($("message-comparer"), "");
@@ -1507,27 +1626,42 @@
 
   function exporterComparaison() {
     if (!etat.comparaison.resultats.length) {
-      afficherMessage($("message-comparer"), "Rien à exporter : lancez d'abord une comparaison.", "alerte");
+      afficherMessage($("message-comparer"), t("comp.rien.exporter"), "alerte");
       return;
     }
-    const lignes = ["# Comparaison NIM Lab", ""];
-    lignes.push("- Date : " + new Date().toISOString());
+    const lignes = [t("md.comparaison"), ""];
+    lignes.push(t("md.date") + new Date().toISOString());
     const systeme = $("comp-systeme").value.trim();
-    if (systeme) lignes.push("- Prompt système : " + JSON.stringify(systeme));
-    lignes.push("- Température : " + $("comp-temperature").value);
-    lignes.push("- max_tokens : " + ($("comp-max-tokens").value || "sans limite"));
-    lignes.push("", "## Prompt", "", etat.comparaison.prompt, "");
+    if (systeme) lignes.push(t("md.systeme") + JSON.stringify(systeme));
+    lignes.push(t("md.temperature") + $("comp-temperature").value);
+    lignes.push(t("md.maxtokens") + ($("comp-max-tokens").value || t("md.sanslimite")));
+    lignes.push("", t("md.prompt"), "", etat.comparaison.prompt, "");
     etat.comparaison.resultats.forEach(function (resultat) {
       lignes.push("## " + resultat.modele, "");
       if (resultat.erreur) {
-        lignes.push("**" + (resultat.erreur.label || "ERREUR") + "** — " + (resultat.erreur.message || ""), "");
+        lignes.push(
+          "**" +
+            (libelleVerdict(resultat.erreur) || t("erreur.generique")) +
+            "** — " +
+            messageServeur(resultat.erreur),
+          ""
+        );
         return;
       }
       if (resultat.stats) lignes.push("_" + resultat.stats + "_", "");
       if (resultat.raisonnement) {
-        lignes.push("<details><summary>Raisonnement</summary>", "", "```", resultat.raisonnement, "```", "", "</details>", "");
+        lignes.push(
+          "<details><summary>" + t("md.raisonnement") + "</summary>",
+          "",
+          "```",
+          resultat.raisonnement,
+          "```",
+          "",
+          "</details>",
+          ""
+        );
       }
-      lignes.push(resultat.reponse || "_(vide)_", "");
+      lignes.push(resultat.reponse || t("md.vide"), "");
     });
     telecharger("comparaison-nimlab.md", lignes.join("\n"), "text/markdown;charset=utf-8");
   }
@@ -1541,29 +1675,29 @@
    */
   async function chargerPage(prefixe) {
     const champ = $(prefixe + "-url");
-    const etat_ = $(prefixe + "-url-etat");
     const adresse = champ.value.trim();
     if (!adresse) {
-      etat_.textContent = "Saisissez une adresse.";
+      poser(prefixe + "-url-etat", () => t("url.saisissez"));
       return;
     }
-    etat_.textContent = "Lecture en cours…";
+    poser(prefixe + "-url-etat", () => t("url.lecture"));
     $(prefixe + "-url-charger").disabled = true;
     try {
       const reponse = await api("/api/url", { method: "POST", body: { url: adresse } });
       const page = reponse.page;
       etat.contextes[prefixe] = page;
-      etat_.textContent =
-        "Page chargée : " +
-        (page.titre || page.url) +
-        " — " +
-        page.caracteres +
-        " caractères" +
-        (page.tronquee ? " (tronquée)" : "");
+      poser(
+        prefixe + "-url-etat",
+        () =>
+          t("url.chargee", {
+            titre: page.titre || page.url,
+            caracteres: page.caracteres,
+          }) + (page.tronquee ? t("url.tronquee") : "")
+      );
       $(prefixe + "-url-oublier").hidden = false;
     } catch (err) {
       etat.contextes[prefixe] = null;
-      etat_.textContent = "Refusée : " + err.message;
+      poser(prefixe + "-url-etat", () => t("url.refusee", { erreur: messageApi(err) }));
       $(prefixe + "-url-oublier").hidden = true;
     } finally {
       $(prefixe + "-url-charger").disabled = false;
@@ -1573,7 +1707,7 @@
   function oublierPage(prefixe) {
     etat.contextes[prefixe] = null;
     $(prefixe + "-url").value = "";
-    $(prefixe + "-url-etat").textContent = "Aucune page chargée.";
+    poser(prefixe + "-url-etat", () => t("url.vide"));
     $(prefixe + "-url-oublier").hidden = true;
   }
 
@@ -1586,7 +1720,30 @@
 
   // ---------------------------------------------------------------- câblage #
 
+  /** Rejoue tout ce qui est ecrit par le JS apres un changement de langue. */
+  function retraduire() {
+    window.I18N.appliquer();
+    rendus.forEach(function (rendu, id) {
+      const noeud = $(id);
+      if (noeud) noeud.textContent = rendu();
+    });
+    majEntete();
+    majMemorisation();
+    majLimiteur(etat.limiteur);
+    majTriEntetes();
+    dessinerTableau();
+    majSelecteurChat();
+    dessinerChat();
+    afficherRuns(etat.runs);
+    majBoutonToutAfficher();
+  }
+
   function brancher() {
+    $("langue").value = window.I18N.langue();
+    $("langue").addEventListener("change", function () {
+      window.I18N.definir($("langue").value);
+      retraduire();
+    });
     $("form-cle").addEventListener("submit", definirCle);
     $("bouton-oublier-cle").addEventListener("click", oublierCle);
 
@@ -1743,6 +1900,7 @@
   }
 
   async function demarrer() {
+    window.I18N.appliquer();
     const jeton = lireJeton();
     if (jeton) EN_TETE["X-NIMLab-Token"] = jeton;
     appliquerPrefs();
@@ -1757,8 +1915,8 @@
       afficherMessage(
         $("message-cle"),
         sansJeton
-          ? "Accès refusé : rouvrez cette page avec ?token=… fourni au démarrage du serveur."
-          : "Serveur injoignable : " + err.message
+          ? t("acces.refuse")
+          : t("serveur.injoignable", { erreur: messageApi(err) })
       );
     }
     dessinerTableau();

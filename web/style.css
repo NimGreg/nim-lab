@@ -254,6 +254,17 @@ label > span {
   margin-top: 0.8rem;
 }
 
+/* Le choix de langue vit dans l'entete : compact, etiquette lue par les
+   lecteurs d'ecran seulement. */
+.champ--langue {
+  flex: 0 0 auto;
+}
+
+.champ--langue select {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.8rem;
+}
+
 .champ--ligne {
   flex-direction: row;
   align-items: center;

@@ -45,6 +45,7 @@ STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
     "/app.js": "app.js",
+    "/i18n.js": "i18n.js",
     "/style.css": "style.css",
     "/markdown.js": "markdown.js",
     "/favicon.svg": "favicon.svg",
@@ -560,6 +561,7 @@ class NimLabHandler(BaseHTTPRequestHandler):
                 _chat_error(
                     classify.RATE_LIMITED,
                     "budget local de requêtes saturé ; réessayez dans un instant",
+                    code="limiteur.sature",
                 )
             )
             return
@@ -582,6 +584,7 @@ class NimLabHandler(BaseHTTPRequestHandler):
                     _chat_error(
                         classify.NETWORK,
                         "aucune réponse HTTP (connexion ou en-têtes) avant la fin du délai",
+                        code="reseau.sans.reponse",
                     )
                 )
                 return
@@ -600,6 +603,7 @@ class NimLabHandler(BaseHTTPRequestHandler):
                         "verdict": verdict.verdict,
                         "label": verdict.label,
                         "message": keystore.scrub(verdict.message, api_key),
+                        "message_code": verdict.message_code,
                         "status": verdict.status,
                         "retry_after": verdict.retry_after,
                         "eol_date": verdict.eol_date,
@@ -709,14 +713,18 @@ class NimLabHandler(BaseHTTPRequestHandler):
                     finish = stop_reason
         except upstream.UpstreamTimeout:
             if ttft is None:
-                self._sse(_chat_error(classify.SILENT, "aucun jeton reçu avant la fin du délai"))
+                self._sse(
+                    _chat_error(
+                        classify.SILENT, "aucun jeton reçu avant la fin du délai", code="silent"
+                    )
+                )
                 return
-            finish = "délai dépassé"
+            finish = "timeout"
         except upstream.UpstreamError as exc:
             if ttft is None:
                 self._sse(_chat_error(classify.BAD_STREAM, keystore.scrub(str(exc), api_key)))
                 return
-            finish = "flux coupé"
+            finish = "stream_cut"
 
         if not alive:
             return
@@ -727,6 +735,7 @@ class NimLabHandler(BaseHTTPRequestHandler):
                 _chat_error(
                     classify.BAD_STREAM,
                     "le modèle a fermé le flux sans envoyer de jeton",
+                    code="bad_stream",
                 )
             )
             return
@@ -775,12 +784,13 @@ class NimLabHandler(BaseHTTPRequestHandler):
             return False
 
 
-def _chat_error(verdict: str, message: str) -> dict[str, Any]:
+def _chat_error(verdict: str, message: str, code: str = "") -> dict[str, Any]:
     return {
         "type": "error",
         "verdict": verdict,
         "label": classify.VERDICT_LABELS.get(verdict, verdict),
         "message": message,
+        "message_code": code,
     }
 
 

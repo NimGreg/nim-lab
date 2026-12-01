@@ -127,6 +127,7 @@ class KeyStore:
             "key_stored": self.est_memorisee,
             "storage_available": self._fichier is not None and keyfile.disponible(),
             "storage_reason": keyfile.raison_indisponible(),
+            "storage_reason_code": "" if keyfile.disponible() else keyfile.CODE_INDISPONIBLE,
             "storage_path": str(self._fichier) if self._fichier is not None else None,
         }
 
