@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>NIM Lab</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="saut-contenu" href="#contenu">Aller au contenu</a>
+
+    <header class="entete">
+      <div class="entete__titre">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M4 4h5v6l5 10h6" stroke-linecap="round" />
+          <circle cx="9" cy="10" r="2.2" />
+          <circle cx="18" cy="6" r="2.2" />
+        </svg>
+        <h1>NIM Lab</h1>
+      </div>
+
+      <div class="puces" role="status" aria-live="polite">
+        <span class="puce" id="puce-amont">relais : …</span>
+        <span class="puce" id="puce-cle">clé : …</span>
+        <span class="puce" id="puce-debit" title="Requêtes envoyées par ce serveur sur les 60 dernières secondes">
+          0 req / dernière minute
+        </span>
+      </div>
+    </header>
+
+    <div class="onglets" role="tablist" aria-label="Sections">
+      <button class="onglet" role="tab" id="onglet-modeles" aria-controls="vue-modeles" aria-selected="true">
+        Test des modèles
+      </button>
+      <button class="onglet" role="tab" id="onglet-chat" aria-controls="vue-chat" aria-selected="false" tabindex="-1">
+        Chat
+      </button>
+      <button
+        class="onglet"
+        role="tab"
+        id="onglet-comparer"
+        aria-controls="vue-comparer"
+        aria-selected="false"
+        tabindex="-1"
+      >
+        Comparer
+      </button>
+      <button
+        class="onglet"
+        role="tab"
+        id="onglet-historique"
+        aria-controls="vue-historique"
+        aria-selected="false"
+        tabindex="-1"
+      >
+        Historique
+      </button>
+    </div>
+
+    <main id="contenu">
+      <!-- ----------------------------------------------------------- clé -->
+      <section class="carte" id="bloc-cle" aria-labelledby="titre-cle">
+        <h2 id="titre-cle">Clé API NVIDIA</h2>
+        <p class="aide" id="aide-cle">
+          La clé reste en mémoire du serveur local : jamais journalisée, jamais renvoyée à cette
+          page, qui n'en affiche que les quatre derniers caractères. Par défaut elle disparaît à
+          l'extinction ; cochez ci-dessous pour la mémoriser, chiffrée par Windows pour votre seul
+          compte. Définissez <code>NVIDIA_API_KEY</code> avant le lancement pour éviter la saisie.
+        </p>
+        <form class="barre-actions" id="form-cle">
+          <label class="champ champ--large">
+            <span>Clé (champ masqué)</span>
+            <input
+              type="password"
+              id="saisie-cle"
+              name="cle"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="nvapi-…"
+              aria-describedby="aide-cle"
+            />
+          </label>
+          <button type="submit" class="bouton--primaire" id="bouton-definir-cle">Définir la clé</button>
+          <button type="button" id="bouton-oublier-cle" class="bouton--danger">Oublier la clé</button>
+        </form>
+        <label class="champ champ--ligne espace-haut" id="bloc-memoriser" hidden>
+          <input type="checkbox" id="memoriser-cle" />
+          <span id="texte-memoriser">Se souvenir de la clé sur cette machine</span>
+        </label>
+        <p class="message" id="message-cle" role="status" hidden></p>
+      </section>
+
+      <!-- ------------------------------------------------------- modèles -->
+      <section id="vue-modeles" role="tabpanel" aria-labelledby="onglet-modeles" tabindex="0">
+        <div class="carte">
+          <h2>Quels modèles répondent aujourd'hui ?</h2>
+          <p class="aide">
+            Le parcours habituel en un geste : le catalogue est chargé, les modèles
+            conversationnels sont testés, le tableau dit lesquels répondent vraiment.
+            Le nombre de requêtes est annoncé avant de partir.
+          </p>
+          <div class="barre-actions espace-haut">
+            <button type="button" class="bouton--primaire" id="bouton-rapide">
+              Lancer le tour d'horizon
+            </button>
+          </div>
+        </div>
+
+        <div class="carte">
+          <h2>1. Catalogue</h2>
+          <p class="aide">Pour choisir les modèles à la main.</p>
+          <div class="barre-actions espace-haut">
+            <button type="button" id="bouton-catalogue">
+              Charger le catalogue
+            </button>
+            <label class="champ champ--ligne">
+              <input type="checkbox" id="masquer-non-chat" checked />
+              <span>Masquer les modèles non-chat</span>
+            </label>
+            <label class="champ champ--moyen">
+              <span class="sr-only">Filtrer les modèles</span>
+              <input type="search" id="filtre" placeholder="Filtrer (nom, statut…)" />
+            </label>
+            <span class="separateur"></span>
+            <button type="button" id="bouton-tout-cocher">Tout cocher</button>
+            <button type="button" id="bouton-rien-cocher">Rien cocher</button>
+          </div>
+          <p class="aide" id="resume-catalogue">Aucun catalogue chargé.</p>
+        </div>
+
+        <div class="carte">
+          <h2>2. Réglages du test</h2>
+          <div class="grille">
+            <label class="champ">
+              <span>Appels simultanés</span>
+              <input type="number" id="reglage-concurrence" min="1" max="16" value="3" />
+            </label>
+            <label class="champ">
+              <span>Budget requêtes / minute</span>
+              <input type="number" id="reglage-rpm" min="1" max="200" value="30" />
+            </label>
+            <label class="champ">
+              <span>Délai de silence (s)</span>
+              <input type="number" id="reglage-delai" min="1" max="600" value="60" />
+            </label>
+            <label class="champ">
+              <span>max_tokens du test</span>
+              <input type="number" id="reglage-max-tokens" min="0" max="8192" placeholder="sans limite" />
+            </label>
+            <label class="champ champ--ligne">
+              <input type="checkbox" id="reglage-outils" />
+              <span>Tester aussi le tool calling (double le nombre de requêtes)</span>
+            </label>
+          </div>
+          <p class="aide" id="aide-prompt">Prompt de test : …</p>
+        </div>
+
+        <div class="carte">
+          <h2>3. Lancement</h2>
+          <div class="barre-actions">
+            <button type="button" class="bouton--primaire" id="bouton-lancer" disabled>
+              Lancer le test
+            </button>
+            <button type="button" id="bouton-tout-tester" disabled>Tout tester…</button>
+            <button type="button" id="bouton-arreter" class="bouton--danger" disabled>Arrêter</button>
+            <span class="separateur"></span>
+            <button type="button" id="bouton-copier-ok" disabled>Copier les identifiants OK</button>
+            <button type="button" id="bouton-exporter-json" disabled>Exporter le run (JSON)</button>
+          </div>
+          <p class="aide" id="estimation">0 modèle sélectionné.</p>
+          <div class="avancement">
+            <progress id="progression" value="0" max="1" aria-labelledby="etat-run"></progress>
+            <span class="compteur" id="etat-run" role="status" aria-live="polite">en attente</span>
+          </div>
+          <p class="message" id="message-run" role="status" hidden></p>
+        </div>
+
+        <div class="tableau-enveloppe">
+          <table id="tableau-modeles">
+            <caption class="sr-only">
+              Résultats du test des modèles, triables par colonne
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">
+                  <span class="sr-only">Sélection</span>
+                  <input type="checkbox" id="cocher-entete" aria-label="Tout cocher ou décocher" />
+                </th>
+                <th scope="col" aria-sort="ascending"><button type="button" data-tri="id">Modèle</button></th>
+                <th scope="col"><button type="button" data-tri="category">Catégorie</button></th>
+                <th scope="col"><button type="button" data-tri="verdict">Statut</button></th>
+                <th scope="col"><button type="button" data-tri="ttft_ms">TTFT (ms)</button></th>
+                <th scope="col"><button type="button" data-tri="total_ms">Durée (ms)</button></th>
+                <th scope="col"><button type="button" data-tri="approx_tps">~tok/s</button></th>
+                <th scope="col"><button type="button" data-tri="tool">Outils</button></th>
+                <th scope="col">Détail</th>
+              </tr>
+            </thead>
+            <tbody id="corps-tableau"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- chat -->
+      <section id="vue-chat" role="tabpanel" aria-labelledby="onglet-chat" tabindex="0" hidden="until-found">
+        <div class="chat">
+          <div class="carte">
+            <h2>Réglages</h2>
+            <label class="champ">
+              <span>Modèle</span>
+              <select id="chat-modele"></select>
+            </label>
+            <label class="champ espace-haut">
+              <span>Prompt système</span>
+              <textarea id="chat-systeme" rows="4" placeholder="Optionnel"></textarea>
+            </label>
+            <div class="grille espace-haut">
+              <label class="champ">
+                <span>Température</span>
+                <input type="number" id="chat-temperature" min="0" max="2" step="0.1" value="0.7" />
+              </label>
+              <label class="champ">
+                <span>max_tokens</span>
+                <input type="number" id="chat-max-tokens" min="0" max="32768" placeholder="sans limite" />
+              </label>
+            </div>
+            <label class="champ champ--ligne espace-haut">
+              <input type="checkbox" id="chat-raisonnement" checked />
+              <span>Afficher le raisonnement s'il y en a</span>
+            </label>
+            <label class="champ champ--ligne">
+              <input type="checkbox" id="chat-date" checked />
+              <span>Donner la date du jour au modèle</span>
+            </label>
+            <div class="champ espace-haut">
+              <span id="chat-url-etiquette">Page de référence (facultatif)</span>
+              <div class="barre-actions">
+                <input
+                  type="url"
+                  id="chat-url"
+                  class="champ--large"
+                  placeholder="https://…"
+                  aria-labelledby="chat-url-etiquette"
+                />
+                <button type="button" id="chat-url-charger">Charger</button>
+                <button type="button" id="chat-url-oublier" hidden>Retirer</button>
+              </div>
+              <p class="aide" id="chat-url-etat">Aucune page chargée.</p>
+            </div>
+
+            <div class="barre-actions espace-haut--grand">
+              <button type="button" id="chat-effacer">Effacer</button>
+              <button type="button" id="chat-exporter">Exporter en markdown</button>
+            </div>
+            <p class="aide">Rien n'est envoyé ailleurs qu'à NIM, via le serveur local.</p>
+          </div>
+
+          <div class="carte">
+            <h2 class="sr-only">Conversation</h2>
+            <div class="fil" id="fil" role="log" aria-live="polite" aria-relevant="additions text"></div>
+            <form class="zone-saisie" id="form-chat">
+              <label class="sr-only" for="chat-saisie">Votre message</label>
+              <textarea
+                id="chat-saisie"
+                rows="2"
+                placeholder="Votre message (Entrée pour envoyer, Maj+Entrée pour une nouvelle ligne)"
+              ></textarea>
+              <button type="submit" class="bouton--primaire" id="chat-envoyer">Envoyer</button>
+              <button type="button" id="chat-arreter" class="bouton--danger" disabled>Arrêter</button>
+              <button type="button" id="chat-regenerer" disabled>Régénérer</button>
+            </form>
+            <p class="message" id="message-chat" role="status" hidden></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------- comparaison -->
+      <section id="vue-comparer" role="tabpanel" aria-labelledby="onglet-comparer" tabindex="0" hidden="until-found">
+        <div class="chat">
+          <div class="carte">
+            <h2>Modèles à comparer</h2>
+            <p class="aide">
+              Le même prompt part vers chaque modèle coché, en une seule question sans
+              historique. Le limiteur reste en vigueur : au-delà de la concurrence réglée
+              dans l'onglet de test, les requêtes attendent leur tour.
+            </p>
+            <div class="barre-actions espace-haut">
+              <button type="button" id="comp-cocher-ok">Cocher les modèles OK</button>
+              <button type="button" id="comp-rien-cocher">Rien cocher</button>
+            </div>
+            <div class="liste-choix espace-haut" id="comp-modeles"></div>
+
+            <label class="champ espace-haut">
+              <span>Prompt système</span>
+              <textarea id="comp-systeme" rows="3" placeholder="Optionnel"></textarea>
+            </label>
+            <div class="grille espace-haut">
+              <label class="champ">
+                <span>Température</span>
+                <input type="number" id="comp-temperature" min="0" max="2" step="0.1" value="0.7" />
+              </label>
+              <label class="champ">
+                <span>max_tokens</span>
+                <input type="number" id="comp-max-tokens" min="0" max="32768" placeholder="sans limite" />
+              </label>
+            </div>
+            <label class="champ champ--ligne espace-haut">
+              <input type="checkbox" id="comp-raisonnement" />
+              <span>Afficher le raisonnement s'il y en a</span>
+            </label>
+            <label class="champ champ--ligne">
+              <input type="checkbox" id="comp-date" checked />
+              <span>Donner la date du jour au modèle</span>
+            </label>
+            <div class="champ espace-haut">
+              <span id="comp-url-etiquette">Page de référence (facultatif)</span>
+              <div class="barre-actions">
+                <input
+                  type="url"
+                  id="comp-url"
+                  class="champ--large"
+                  placeholder="https://…"
+                  aria-labelledby="comp-url-etiquette"
+                />
+                <button type="button" id="comp-url-charger">Charger</button>
+                <button type="button" id="comp-url-oublier" hidden>Retirer</button>
+              </div>
+              <p class="aide" id="comp-url-etat">Aucune page chargée.</p>
+            </div>
+
+            <div class="barre-actions espace-haut--grand">
+              <button type="button" id="comp-exporter">Exporter en markdown</button>
+            </div>
+          </div>
+
+          <div class="carte">
+            <h2 class="sr-only">Comparaison</h2>
+            <form class="zone-saisie" id="form-comparer">
+              <label class="sr-only" for="comp-saisie">Prompt à comparer</label>
+              <textarea
+                id="comp-saisie"
+                rows="2"
+                placeholder="Le prompt envoyé à tous les modèles cochés (Entrée pour lancer)"
+              ></textarea>
+              <button type="submit" class="bouton--primaire" id="comp-lancer" disabled>Comparer</button>
+              <button type="button" id="comp-arreter" class="bouton--danger" disabled>Arrêter</button>
+            </form>
+            <p class="aide" id="comp-estimation">Aucun modèle coché.</p>
+            <button type="button" id="comp-tout-afficher" class="espace-haut" hidden>
+              Tout afficher
+            </button>
+            <p class="message" id="message-comparer" role="status" hidden></p>
+            <div class="colonnes" id="comp-colonnes" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------- historique -->
+      <section id="vue-historique" role="tabpanel" aria-labelledby="onglet-historique" tabindex="0" hidden="until-found">
+        <div class="carte">
+          <h2>Runs enregistrés</h2>
+          <p class="aide">
+            Conservés dans <code>results/runs.json</code>, sans aucune clé. Cliquez sur un run pour
+            afficher ses résultats dans le tableau.
+          </p>
+          <ul class="liste-runs" id="liste-runs"></ul>
+        </div>
+      </section>
+    </main>
+
+    <script src="markdown.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

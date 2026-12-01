@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nimlab": {
+      "command": "python",
+      "args": ["C:/Apps/Nvidia NIM/mcp_server.py"]
+    }
+  }
+}

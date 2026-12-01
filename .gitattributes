@@ -1,0 +1,4 @@
+# Le dépôt stocke et restitue des fins de ligne LF, sur toutes les plateformes.
+# Sans cela, un git configuré en autocrlf réécrit tout le projet au premier
+# clone sous Windows et chaque diff devient illisible.
+* text=auto eol=lf
