@@ -182,7 +182,12 @@ def _probe_chat(
         payload["max_tokens"] = int(max_tokens)
 
     if not limiter.acquire(stop_event):
-        return ProbeResult(model, classify.STOPPED, "test annulé avant envoi")
+        return ProbeResult(
+            model,
+            classify.STOPPED,
+            "test annulé avant envoi",
+            message_code="annule.avant.envoi",
+        )
 
     started = time.monotonic()
     response: upstream.UpstreamResponse | None = None
@@ -206,6 +211,7 @@ def _probe_chat(
                 "aucune réponse HTTP (connexion ou en-têtes) avant la fin du délai",
                 total_ms=_ms(started),
                 requests_used=1,
+                message_code="reseau.sans.reponse",
             )
         except upstream.UpstreamError as exc:
             return ProbeResult(
@@ -319,6 +325,7 @@ def _read_probe_stream(
                 status=200,
                 total_ms=_ms(started),
                 requests_used=1,
+                message_code="silent",
             )
         truncated = True
         del exc
@@ -387,6 +394,7 @@ def _read_probe_stream(
         truncated=truncated,
         usage=usage,
         requests_used=1,
+        message_code=code,
     )
 
 

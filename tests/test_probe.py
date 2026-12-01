@@ -86,6 +86,24 @@ class TestVerdicts(unittest.TestCase):
         self.assertTrue(resultat.content_empty)
         self.assertIn("raisonnement", resultat.message)
 
+    def test_chaque_message_ecrit_ici_porte_son_code(self) -> None:
+        """Un message sans code s'affiche en français, langue de l'interface ou non.
+
+        C'est exactement ce qui est arrivé : le « répond » d'un modèle qui marche
+        tombait au milieu d'une interface anglaise, parce que le code était
+        calculé puis jamais transmis.
+        """
+        attendus = {
+            "fake/ok": "repond",
+            "fake/reasoning": "repond.raisonnement",
+            "fake/empty": "flux.vide",
+            "fake/notsse": "hors.sse",
+            "fake/silent": "silent",
+        }
+        for modele, code in attendus.items():
+            with self.subTest(modele=modele):
+                self.assertEqual(self.sonder(modele, timeout=2.0).message_code, code)
+
     def test_fin_de_vie(self) -> None:
         resultat = self.sonder("fake/eol")
         self.assertEqual(resultat.verdict, classify.EOL)
