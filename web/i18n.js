@@ -327,6 +327,20 @@
       "erreur.not_allowed": "Requête refusée par le serveur local.",
       "erreur.internal": "Erreur interne du serveur local.",
 
+      // ------------------------- refus de lecture d'adresse (webfetch.py)
+      "erreur.url.vide": "Adresse vide.",
+      "erreur.url.schema": "Schéma refusé : {scheme} — http ou https seulement.",
+      "erreur.url.sans.hote": "Adresse sans nom d'hôte.",
+      "erreur.url.identifiants": "Les identifiants dans l'adresse ne sont pas acceptés.",
+      "erreur.url.port": "Port invalide dans l'adresse.",
+      "erreur.url.hote.introuvable": "Hôte introuvable : {host}.",
+      "erreur.url.privee":
+        "Adresse locale ou privée refusée ({ip}) : le lecteur ne sort que vers l'Internet public.",
+      "erreur.url.type.contenu": "Type de contenu refusé : {type} — texte uniquement.",
+      "erreur.url.statut": "La page a répondu {status}.",
+      "erreur.url.injoignable": "Page injoignable : {reason}.",
+      "erreur.url.delai": "La page n'a pas répondu à temps.",
+
       // ----------------------------- familles et raisons (codes serveur)
       "famille.chat": "chat",
       "famille.embeddings": "embeddings",
@@ -693,6 +707,20 @@
       "erreur.no_key": "No API key set.",
       "erreur.not_allowed": "Request refused by the local server.",
       "erreur.internal": "Internal error in the local server.",
+
+      // ------------------------------ page reading refusals (webfetch.py)
+      "erreur.url.vide": "Empty address.",
+      "erreur.url.schema": "Scheme not allowed: {scheme} — http or https only.",
+      "erreur.url.sans.hote": "Address has no host name.",
+      "erreur.url.identifiants": "Credentials in the address are not accepted.",
+      "erreur.url.port": "Invalid port in the address.",
+      "erreur.url.hote.introuvable": "Host not found: {host}.",
+      "erreur.url.privee":
+        "Local or private address refused ({ip}): the reader only goes out to the public internet.",
+      "erreur.url.type.contenu": "Content type not allowed: {type} — text only.",
+      "erreur.url.statut": "The page answered {status}.",
+      "erreur.url.injoignable": "Page unreachable: {reason}.",
+      "erreur.url.delai": "The page did not answer in time.",
 
       // ----------------------------- familles et raisons (codes serveur)
       "famille.chat": "chat",

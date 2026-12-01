@@ -106,11 +106,19 @@ class NimLabServer(ThreadingHTTPServer):
 class HttpError(Exception):
     """Erreur applicative à renvoyer au client."""
 
-    def __init__(self, status: int, message: str, code: str = "error") -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        code: str = "error",
+        values: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code
+        #: Valeurs a glisser dans la phrase traduite cote navigateur.
+        self.values = values or {}
 
 
 class NimLabHandler(BaseHTTPRequestHandler):
@@ -154,8 +162,17 @@ class NimLabHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
 
-    def _error(self, status: int, message: str, code: str = "error") -> None:
-        self._json(status, {"error": {"code": code, "message": message}})
+    def _error(
+        self,
+        status: int,
+        message: str,
+        code: str = "error",
+        values: dict[str, str] | None = None,
+    ) -> None:
+        erreur: dict[str, Any] = {"code": code, "message": message}
+        if values:
+            erreur["values"] = values
+        self._json(status, {"error": erreur})
 
     def _read_json(self) -> dict[str, Any]:
         try:
@@ -258,7 +275,7 @@ class NimLabHandler(BaseHTTPRequestHandler):
                 handler = self._route_static(method, path)
             handler()
         except HttpError as exc:
-            self._error(exc.status, exc.message, exc.code)
+            self._error(exc.status, exc.message, exc.code, exc.values)
         except keystore.KeyMissing as exc:
             self._error(400, str(exc), "no_key")
         except upstream.NotAllowed as exc:
@@ -386,11 +403,13 @@ class NimLabHandler(BaseHTTPRequestHandler):
         data = self._read_json()
         url = data.get("url")
         if not isinstance(url, str) or not url.strip():
-            raise HttpError(400, "champ `url` attendu", "bad_url")
+            raise HttpError(400, "champ `url` attendu", "url.vide")
         try:
             page = webfetch.lire_page(url)
         except webfetch.UrlRefusee as exc:
-            raise HttpError(400, str(exc), "bad_url") from exc
+            # Le code et ses valeurs passent intacts : c'est le navigateur qui
+            # met la phrase, dans sa langue.
+            raise HttpError(400, exc.message, exc.code, exc.valeurs) from exc
         self._json(200, {"page": page.to_dict()})
 
     def _api_clear_key(self) -> None:

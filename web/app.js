@@ -98,7 +98,9 @@
   /** Message d'une erreur de l'API locale : par code quand on le connait. */
   function messageApi(err) {
     if (!err) return t("erreur.inconnue");
-    if (err.code && existe("erreur." + err.code)) return t("erreur." + err.code);
+    if (err.code && existe("erreur." + err.code)) {
+      return t("erreur." + err.code, err.valeurs);
+    }
     return err.message || t("erreur.inconnue");
   }
 
@@ -200,6 +202,7 @@
       const message = (donnees && donnees.error && donnees.error.message) || t("erreur.inconnue");
       const erreur = new Error(message);
       erreur.code = donnees && donnees.error && donnees.error.code;
+      erreur.valeurs = (donnees && donnees.error && donnees.error.values) || null;
       erreur.statut = reponse.status;
       throw erreur;
     }

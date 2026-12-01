@@ -56,7 +56,27 @@ BALISES_MUETTES = frozenset({"script", "style", "noscript", "template", "svg", "
 
 
 class UrlRefusee(ValueError):
-    """L'URL ne passe pas les garde-fous : le message explique pourquoi."""
+    """L'URL ne passe pas les garde-fous.
+
+    Trois choses, et pas une seule :
+
+    - `code` dit lequel des garde-fous a parle. C'est lui que l'interface
+      traduit, et il ne change pas avec la langue ;
+    - `valeurs` porte ce qu'il faut glisser dans la phrase traduite (l'IP
+      refusee, le type de contenu, le statut HTTP) ;
+    - le message, en anglais, reste un diagnostic : journal local et pont MCP,
+      dont la surface est anglaise. L'interface ne l'affiche jamais.
+
+    Les noms des valeurs sont ceux des champs a substituer dans la traduction,
+    et voyagent tels quels jusqu'au navigateur : ils restent en anglais, comme
+    le reste de l'enveloppe d'erreur de l'API.
+    """
+
+    def __init__(self, message: str, code: str, **valeurs: object) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.valeurs = {nom: str(valeur) for nom, valeur in valeurs.items()}
 
 
 @dataclass(slots=True)
@@ -103,33 +123,44 @@ def verifier_url(url: str) -> str:
     """Valide le schéma, l'hôte et toutes ses adresses. Renvoie l'URL normalisée."""
     brut = (url or "").strip()
     if not brut:
-        raise UrlRefusee("adresse vide")
+        raise UrlRefusee("empty address", "url.vide")
     # Un schéma déjà présent (même sans « // », comme `data:`) n'est jamais réécrit :
     # seule une adresse nue se voit ajouter https://.
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:", brut):
         brut = "https://" + brut
     morceaux = urlsplit(brut)
     if morceaux.scheme not in ("http", "https"):
-        raise UrlRefusee(f"schéma refusé : {morceaux.scheme or '(aucun)'} — http ou https seulement")
+        schema = morceaux.scheme or "(none)"
+        raise UrlRefusee(
+            f"scheme not allowed: {schema} - http or https only",
+            "url.schema",
+            scheme=schema,
+        )
     if not morceaux.hostname:
-        raise UrlRefusee("adresse sans nom d'hôte")
+        raise UrlRefusee("address has no host name", "url.sans.hote")
     if morceaux.username or morceaux.password:
-        raise UrlRefusee("les identifiants dans l'URL ne sont pas acceptés")
+        raise UrlRefusee("credentials in the URL are not accepted", "url.identifiants")
 
     try:
         port = morceaux.port or (443 if morceaux.scheme == "https" else 80)
     except ValueError as exc:
-        raise UrlRefusee("port invalide dans l'adresse") from exc
+        raise UrlRefusee("invalid port in the address", "url.port") from exc
     try:
         resolues = socket.getaddrinfo(morceaux.hostname, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise UrlRefusee(f"hôte introuvable : {morceaux.hostname}") from exc
+        raise UrlRefusee(
+            f"host not found: {morceaux.hostname}",
+            "url.hote.introuvable",
+            host=morceaux.hostname,
+        ) from exc
     for famille in resolues:
         ip = famille[4][0]
         if _adresse_interdite(str(ip)):
             raise UrlRefusee(
-                f"adresse locale ou privée refusée ({ip}) : "
-                "le lecteur ne sort que vers l'Internet public"
+                f"local or private address refused ({ip}): "
+                "the reader only goes out to the public internet",
+                "url.privee",
+                ip=ip,
             )
     return urlunsplit(morceaux)
 
@@ -229,7 +260,11 @@ def lire_page(url: str, *, timeout: float = TIMEOUT) -> PageLue:
         with ouvreur.open(requete, timeout=timeout) as reponse:
             type_contenu = (reponse.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if type_contenu and not any(type_contenu.startswith(t) for t in TYPES_ACCEPTES):
-                raise UrlRefusee(f"type de contenu refusé : {type_contenu} — texte uniquement")
+                raise UrlRefusee(
+                    f"content type not allowed: {type_contenu} - text only",
+                    "url.type.contenu",
+                    type=type_contenu,
+                )
             donnees = reponse.read(MAX_OCTETS + 1)
             finale = reponse.geturl()
             charset = "utf-8"
@@ -240,11 +275,15 @@ def lire_page(url: str, *, timeout: float = TIMEOUT) -> PageLue:
     except UrlRefusee:
         raise
     except urllib.error.HTTPError as exc:
-        raise UrlRefusee(f"la page a répondu {exc.code}") from exc
+        raise UrlRefusee(
+            f"the page answered {exc.code}", "url.statut", status=exc.code
+        ) from exc
     except urllib.error.URLError as exc:
-        raise UrlRefusee(f"page injoignable : {exc.reason}") from exc
+        raise UrlRefusee(
+            f"page unreachable: {exc.reason}", "url.injoignable", reason=exc.reason
+        ) from exc
     except (TimeoutError, socket.timeout) as exc:
-        raise UrlRefusee("la page n'a pas répondu à temps") from exc
+        raise UrlRefusee("the page did not answer in time", "url.delai") from exc
 
     trop_longue = len(donnees) > MAX_OCTETS
     donnees = _decompresser(donnees[:MAX_OCTETS], encodage)

@@ -87,6 +87,27 @@ class TestGardeFous(unittest.TestCase):
         with self.assertRaises(webfetch.UrlRefusee):
             webfetch.verifier_url("   ")
 
+    def test_chaque_refus_porte_son_code_et_ses_valeurs(self) -> None:
+        """L'interface traduit par code : un refus sans code serait muet."""
+        cas = [
+            ("   ", "url.vide", {}),
+            ("file:///C:/Windows/win.ini", "url.schema", {"scheme": "file"}),
+            ("http://", "url.sans.hote", {}),
+            ("http://moi:secret@exemple.test/", "url.identifiants", {}),
+            ("http://127.0.0.1/", "url.privee", {"ip": "127.0.0.1"}),
+        ]
+        for adresse, code, valeurs in cas:
+            with self.subTest(url=adresse):
+                with self.assertRaises(webfetch.UrlRefusee) as leve:
+                    webfetch.verifier_url(adresse)
+                self.assertEqual(leve.exception.code, code)
+                self.assertEqual(leve.exception.valeurs, valeurs)
+                # Le message est un diagnostic : journal local, et pont MCP
+                # dont toute la surface est anglaise.
+                self.assertTrue(
+                    leve.exception.message.isascii(), leve.exception.message
+                )
+
     def test_adresse_publique_acceptee(self) -> None:
         """Pas de réseau : on vérifie seulement qu'une IP publique passe le filtre."""
         self.assertFalse(webfetch._adresse_interdite("93.184.216.34"))
@@ -142,7 +163,8 @@ class TestLectureReelle(unittest.TestCase):
     def test_type_binaire_refuse(self) -> None:
         with self.assertRaises(webfetch.UrlRefusee) as cas:
             webfetch.lire_page(f"{self.base}/binaire")
-        self.assertIn("type de contenu", str(cas.exception))
+        self.assertEqual(cas.exception.code, "url.type.contenu")
+        self.assertEqual(cas.exception.valeurs, {"type": "image/png"})
 
     def test_page_trop_grosse_tronquee(self) -> None:
         page = webfetch.lire_page(f"{self.base}/gros")
@@ -152,7 +174,8 @@ class TestLectureReelle(unittest.TestCase):
     def test_erreur_http_signalee(self) -> None:
         with self.assertRaises(webfetch.UrlRefusee) as cas:
             webfetch.lire_page(f"{self.base}/absent")
-        self.assertIn("404", str(cas.exception))
+        self.assertEqual(cas.exception.code, "url.statut")
+        self.assertEqual(cas.exception.valeurs, {"status": "404"})
 
     def test_texte_brut(self) -> None:
         page = webfetch.lire_page(f"{self.base}/texte")
@@ -164,7 +187,9 @@ class TestRouteEtContexte(unittest.TestCase):
         with LocalLab() as lab:
             reponse = lab.requete("POST", "/api/url", body={"url": "http://127.0.0.1:1/"})
             self.assertEqual(reponse.status, 400)
-            self.assertEqual(reponse.json()["error"]["code"], "bad_url")
+            erreur = reponse.json()["error"]
+            self.assertEqual(erreur["code"], "url.privee")
+            self.assertEqual(erreur["values"], {"ip": "127.0.0.1"})
 
     def test_route_exige_une_url(self) -> None:
         with LocalLab() as lab:
@@ -203,7 +228,9 @@ class TestRouteEtContexte(unittest.TestCase):
         """Lire une page ne touche pas à NIM : la route marche sans clé."""
         with LocalLab(cle=None) as lab:
             reponse = lab.requete("POST", "/api/url", body={"url": "http://10.0.0.1/"})
-            self.assertEqual(reponse.json()["error"]["code"], "bad_url", "refus d'URL, pas de clé")
+            self.assertEqual(
+                reponse.json()["error"]["code"], "url.privee", "refus d'URL, pas de clé"
+            )
             self.assertNotIn("no_key", json.dumps(reponse.json()))
 
 

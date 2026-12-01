@@ -31,6 +31,11 @@ ERREURS_GENERIQUES = {
 }
 
 MOTIF_CLE = re.compile(r'^\s{6}"([^"]+)":', re.MULTILINE)
+#: Une paire cle / valeur, la valeur pouvant passer a la ligne suivante.
+MOTIF_PAIRE = re.compile(
+    r'^ {6}"([^"]+)":[ \n]*"((?:[^"\\]|\\.)*)"', re.MULTILINE
+)
+MOTIF_CHAMP = re.compile(r"\{(\w+)\}")
 MOTIF_CODE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 
 
@@ -48,6 +53,23 @@ def _dictionnaires() -> dict[str, list[str]]:
         "fr": MOTIF_CLE.findall(source[debut_fr:debut_en]),
         "en": MOTIF_CLE.findall(source[debut_en:fin_en]),
     }
+
+
+def _valeurs() -> dict[str, dict[str, str]]:
+    """Les textes de chaque langue, pour comparer ce qu'ils substituent."""
+    source = _lire(WEB / "i18n.js")
+    debut_fr = source.index("    fr: {")
+    debut_en = source.index("    en: {")
+    fin_en = source.index("\n  };", debut_en)
+    return {
+        "fr": dict(MOTIF_PAIRE.findall(source[debut_fr:debut_en])),
+        "en": dict(MOTIF_PAIRE.findall(source[debut_en:fin_en])),
+    }
+
+
+def _codes_url() -> set[str]:
+    """Codes de refus poses dans webfetch.py : des litteraux `url.…`."""
+    return set(re.findall(r'"(url\.[a-z.]+)"', _lire(RACINE / "nimlab/webfetch.py")))
 
 
 def _codes_python() -> set[str]:
@@ -81,6 +103,23 @@ class DictionnairesTest(unittest.TestCase):
         for langue, cles in self.tables.items():
             doublons = {cle for cle in cles if cles.count(cle) > 1}
             self.assertEqual(doublons, set(), f"clés dupliquées en {langue}")
+
+    def test_les_memes_champs_sont_substitues_dans_les_deux_langues(self) -> None:
+        # Un {ip} oublie dans une traduction donne une phrase amputee de
+        # l'information qui la rend utile, sans que rien ne plante.
+        textes = _valeurs()
+        self.assertEqual(
+            len(textes["fr"]),
+            len(self.tables["fr"]),
+            "des valeurs n'ont pas pu etre relues : le motif de paire a derive",
+        )
+        for cle, valeur_fr in textes["fr"].items():
+            valeur_en = textes["en"].get(cle, "")
+            self.assertEqual(
+                set(MOTIF_CHAMP.findall(valeur_fr)),
+                set(MOTIF_CHAMP.findall(valeur_en)),
+                f"champs substitues differents entre fr et en pour {cle}",
+            )
 
     def test_le_dictionnaire_n_est_pas_vide(self) -> None:
         # Un parsing cassé donnerait deux listes vides, et tous les autres
@@ -156,10 +195,26 @@ class CodesDuServeurTest(unittest.TestCase):
         )
         self.assertEqual(manquants, [], "codes de message sans traduction")
 
+    def test_chaque_refus_d_adresse_est_traduit(self) -> None:
+        codes = _codes_url()
+        self.assertGreaterEqual(len(codes), 11, "les refus de webfetch.py ont disparu")
+        manquants = sorted(c for c in codes if f"erreur.{c}" not in self.connues)
+        self.assertEqual(manquants, [], "refus d'adresse sans traduction")
+
+    def test_aucune_traduction_de_refus_orpheline(self) -> None:
+        codes = _codes_url()
+        orphelines = sorted(
+            cle
+            for cle in self.connues
+            if cle.startswith("erreur.url.") and cle[len("erreur.") :] not in codes
+        )
+        self.assertEqual(orphelines, [], "traductions de refus sans code correspondant")
+
     def test_les_codes_d_erreur_traduits_existent_vraiment(self) -> None:
         source = _lire(RACINE / "nimlab/server.py")
         reels = set(re.findall(r'"([a-z_]+)"\)', source))
         reels |= set(re.findall(r'"([a-z_]+)",\s*$', source, re.MULTILINE))
+        reels |= _codes_url()
         traduits = {
             cle[len("erreur.") :]
             for cle in self.connues

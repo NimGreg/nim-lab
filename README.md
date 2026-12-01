@@ -430,12 +430,13 @@ NVIDIA Corporation.
 - **Les messages de notification ne sont pas retraduits** : celui qui est
   affiché au moment où vous changez de langue reste dans l'ancienne jusqu'au
   suivant.
-- **Les refus d'adresse restent en français**, dans l'interface comme par MCP
-  (« schéma refusé », « adresse locale ou privée refusée »…). Ce sont onze
-  messages de diagnostic composés avec des valeurs d'exécution, sur un chemin
-  étroit, et ils arrivent derrière un libellé traduit. Les traduire
-  proprement demanderait de faire voyager ces valeurs jusqu'au navigateur
-  (`nimlab/webfetch.py`).
+- **Le refus d'une adresse arrive en anglais par MCP.** Les onze refus de
+  `nimlab/webfetch.py` portent un code (`url.privee`, `url.statut`…) et les
+  valeurs à glisser dans la phrase (l'IP écartée, le statut HTTP, le type de
+  contenu) ; l'interface écrit la phrase dans sa langue à partir de là. Le
+  message brut qui accompagne le code, lui, est un diagnostic anglais : il va au
+  journal local et au pont MCP, dont toute la surface est anglaise. Un agent qui
+  voudrait brancher sur la cause précise lit aujourd'hui une phrase, pas un code.
 - **Un seul run à la fois** ; un second lancement renvoie une erreur 409.
 - Le test ne lit que les premiers caractères de la réponse (environ 120) : assez
   pour juger, pas pour évaluer la qualité d'un modèle.

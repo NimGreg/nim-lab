@@ -216,7 +216,8 @@ class TestLectureUrl(BaseMcp):
     def test_adresse_locale_refusee(self) -> None:
         with self.assertRaises(OutilErreur) as cas:
             self.appeler("read_url", {"url": "http://127.0.0.1:1/"})
-        self.assertIn("locale", str(cas.exception))
+        # Le pont est anglais jusque dans ses refus.
+        self.assertIn("private address", str(cas.exception))
 
     def test_url_obligatoire(self) -> None:
         with self.assertRaises(OutilErreur):
