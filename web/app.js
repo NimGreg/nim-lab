@@ -1162,6 +1162,7 @@
           max_tokens: Number($("chat-max-tokens").value),
           show_reasoning: $("chat-raisonnement").checked,
           avec_date: $("chat-date").checked,
+          langue: window.I18N.langue(),
           contexte: contextePour("chat"),
         }),
       });
@@ -1527,6 +1528,7 @@
           max_tokens: Number($("comp-max-tokens").value),
           show_reasoning: $("comp-raisonnement").checked,
           avec_date: $("comp-date").checked,
+          langue: window.I18N.langue(),
           contexte: contextePour("comp"),
         }),
       });

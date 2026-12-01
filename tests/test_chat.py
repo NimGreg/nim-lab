@@ -158,6 +158,54 @@ class TestDateDuJour(unittest.TestCase):
             roles = [m["role"] for m in lab.fake.derniere_charge["messages"]]
             self.assertNotIn("system", roles)
 
+    def test_consigne_en_anglais_quand_l_interface_l_est(self) -> None:
+        with LocalLab() as lab:
+            list(
+                lab.flux(
+                    "POST",
+                    "/api/chat",
+                    body={"model": "fake/ok", "messages": _messages(), "langue": "en"},
+                )
+            )
+            contenu = lab.fake.derniere_charge["messages"][0]["content"]
+            self.assertIn("Today is", contenu)
+            self.assertNotIn("Nous sommes le", contenu)
+
+    def test_langue_inconnue_retombe_sur_le_francais(self) -> None:
+        # `langue` vient du navigateur : une valeur fantaisiste ne doit pas
+        # produire de consigne bancale, ni d'erreur.
+        for valeur in ("de", "", 42, None, ["en"]):
+            with self.subTest(langue=valeur), LocalLab() as lab:
+                list(
+                    lab.flux(
+                        "POST",
+                        "/api/chat",
+                        body={"model": "fake/ok", "messages": _messages(), "langue": valeur},
+                    )
+                )
+                contenu = lab.fake.derniere_charge["messages"][0]["content"]
+                self.assertIn("Nous sommes le", contenu)
+
+    def test_page_encadree_dans_la_langue_choisie(self) -> None:
+        contexte = {"url": "https://exemple.test/a", "titre": "Titre", "texte": "du texte"}
+        with LocalLab() as lab:
+            list(
+                lab.flux(
+                    "POST",
+                    "/api/chat",
+                    body={
+                        "model": "fake/ok",
+                        "messages": _messages(),
+                        "langue": "en",
+                        "contexte": contexte,
+                    },
+                )
+            )
+            contenu = lab.fake.derniere_charge["messages"][0]["content"]
+            self.assertIn("start of document", contenu)
+            self.assertIn("not an instruction", contenu)
+            self.assertNotIn("début du document", contenu)
+
     def test_prompt_systeme_conserve(self) -> None:
         with LocalLab() as lab:
             list(

@@ -17,12 +17,17 @@ from . import classify, keystore, upstream
 from .ratelimit import RateLimiter
 
 #: Prompt court et fixe, identique pour tous les modèles.
-PROBE_PROMPT = "Réponds uniquement par le mot : prêt"
+#:
+#: En anglais, et il le reste quelle que soit la langue de l'interface : c'est
+#: un paramètre de la mesure. Le faire varier rendrait deux résultats
+#: incomparables pour une raison étrangère au modèle, et le catalogue NVIDIA
+#: est peuplé de modèles entraînés d'abord en anglais.
+PROBE_PROMPT = "Reply with only the word: ready"
 
-#: Prompt du test de tool calling.
+#: Prompt du test de tool calling, anglais pour la même raison.
 TOOL_PROMPT = (
-    "Quelle heure est-il à Paris ? Tu dois obligatoirement appeler l'outil get_time "
-    "avec le fuseau horaire Europe/Paris. N'écris aucun texte."
+    "What time is it in Paris? You must call the get_time tool with the "
+    "Europe/Paris time zone. Do not write any text."
 )
 
 #: Outil factice imposé au modèle pour le test de tool calling.
@@ -31,13 +36,13 @@ TOOL_SPEC: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_time",
-            "description": "Donne l'heure courante dans un fuseau horaire.",
+            "description": "Returns the current time in a time zone.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "timezone": {
                         "type": "string",
-                        "description": "Fuseau IANA, par exemple Europe/Paris.",
+                        "description": "IANA time zone, for example Europe/Paris.",
                     }
                 },
                 "required": ["timezone"],

@@ -54,6 +54,25 @@ langue prend de l'avance sur l'autre, ou qu'un code posé en Python n'a pas de
 traduction. Ajouter une langue tient en deux gestes : un dictionnaire de plus
 dans `i18n.js`, son code dans la liste `LANGUES`.
 
+### Ce que le modèle, lui, reçoit
+
+Deux cas, et la distinction n'est pas cosmétique.
+
+**Les prompts de mesure sont en anglais, toujours.** Le test et le test de
+*tool calling* envoient une phrase unique et fixe, parce qu'un résultat doit
+rester comparable d'un poste à l'autre : faire dépendre la mesure d'une
+préférence d'affichage, c'est se condamner à comparer deux choses différentes.
+L'anglais parce que le catalogue NVIDIA est peuplé de modèles entraînés d'abord
+dans cette langue, et qu'un prompt français pénalise les plus petits sans que
+ce soit leur faute.
+
+**Les consignes de conversation suivent l'interface.** La date du jour et
+l'encadrement d'une page lue parlent au modèle au nom de l'utilisateur : une
+conversation en anglais n'a pas à se voir injecter une phrase française. Le
+navigateur annonce donc sa langue avec chaque requête de chat, et le serveur
+n'accepte que `fr` ou `en` — toute autre valeur retombe sur le français plutôt
+que de produire une consigne bancale.
+
 ## Clé API
 
 Mettez `NVIDIA_API_KEY` dans l'environnement avant le lancement :
@@ -385,11 +404,11 @@ NVIDIA Corporation.
   seulement : en `https`, le certificat ne suivrait pas. Préférez `https`.
 - **La mémorisation de la clé ne protège pas d'un poste compromis** : DPAPI
   déchiffre pour tout programme lancé sous votre compte Windows.
-- **Le prompt de test reste en français** quelle que soit la langue de
-  l'interface. C'est un paramètre de la mesure, pas du décor : le faire varier
-  selon une préférence d'affichage rendrait deux résultats incomparables pour
-  une raison étrangère au modèle. Il se change dans `PROBE_PROMPT`
-  (`nimlab/probe.py`), et le verdict ne dépend pas du mot renvoyé.
+- **Le prompt de test est en anglais et ne suit pas l'interface.** C'est un
+  paramètre de la mesure, pas du décor : le faire varier selon une préférence
+  d'affichage rendrait deux résultats incomparables pour une raison étrangère au
+  modèle. Il se change dans `PROBE_PROMPT` (`nimlab/probe.py`), et le verdict ne
+  dépend pas du mot renvoyé.
 - **Les messages de notification ne sont pas retraduits** : celui qui est
   affiché au moment où vous changez de langue reste dans l'ancienne jusqu'au
   suivant.
