@@ -213,11 +213,29 @@ harnais prennent la même déclaration dans leur propre fichier de configuration
 
 Le chemin est absolu et donc propre à cette machine : adaptez-le ailleurs.
 
-Huit outils : `etat`, `modeles`, `modeles_ok`, `tester_modeles`, `dernier_run`,
-`lire_url`, `discuter`, `comparer`. L'agent peut donc demander quels modèles
+Huit outils : `status`, `models`, `models_ok`, `test_models`, `last_run`,
+`read_url`, `chat`, `compare`. L'agent peut donc demander quels modèles
 répondent aujourd'hui, en tester une liste, puis interroger ou comparer ceux qui
-marchent. `discuter` et `comparer` acceptent une `url` : la page est lue une
-seule fois et le même texte part vers tous les modèles.
+marchent. `chat` et `compare` acceptent une `url` : la page est lue une seule
+fois et le même texte part vers tous les modèles.
+
+**Tout ce que le harnais lit est en anglais** — noms d'outils, paramètres,
+champs de réponse, messages d'erreur — parce que c'est une surface publique
+destinée à des agents, et non du code interne. Les commentaires et les
+identifiants Python du fichier restent français comme le reste du projet, et un
+test vérifie que la surface publique est en ASCII pur, ce qui attrape du même
+coup un accent oublié.
+
+Les verdicts sortent en **codes** et non en libellés traduits : `ok`, `eol`,
+`not_found`, `auth`, `rate_limited`, `silent`, `server_error`, `network`,
+`bad_request`, `bad_stream`. Un agent branche sur un code ; la traduction des
+libellés vit dans `web/i18n.js`, pour l'interface. Chaque résultat porte aussi
+`message_code` quand le message vient de NIM Lab, vide quand il vient de NVIDIA.
+
+`chat` et `compare` prennent enfin un paramètre `language` (`en` ou `fr`,
+anglais par défaut) : il décide de la langue des consignes que NIM Lab ajoute
+pour le modèle — la date du jour, l'encadrement d'une page lue. Le pont ne peut
+pas deviner la langue de la conversation, donc il la demande.
 
 Le pont ne contourne rien : il passe par l'API locale, avec l'en-tête client
 obligatoire et le même limiteur de débit. **La clé ne sort jamais** — `etat`
@@ -412,6 +430,12 @@ NVIDIA Corporation.
 - **Les messages de notification ne sont pas retraduits** : celui qui est
   affiché au moment où vous changez de langue reste dans l'ancienne jusqu'au
   suivant.
+- **Les refus d'adresse restent en français**, dans l'interface comme par MCP
+  (« schéma refusé », « adresse locale ou privée refusée »…). Ce sont onze
+  messages de diagnostic composés avec des valeurs d'exécution, sur un chemin
+  étroit, et ils arrivent derrière un libellé traduit. Les traduire
+  proprement demanderait de faire voyager ces valeurs jusqu'au navigateur
+  (`nimlab/webfetch.py`).
 - **Un seul run à la fois** ; un second lancement renvoie une erreur 409.
 - Le test ne lit que les premiers caractères de la réponse (environ 120) : assez
   pour juger, pas pour évaluer la qualité d'un modèle.
